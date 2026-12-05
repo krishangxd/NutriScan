@@ -1,0 +1,83 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-display: var(--font-wix-display), sans-serif;
+  --font-headline: var(--font-wix-display), sans-serif;
+  --font-body: var(--font-instrument-sans), sans-serif;
+  --font-mono: var(--font-source-code-pro), monospace;
+
+  --color-sage-accent: #52796F;
+  --color-sage-tint: #E6F0EA;
+  --color-success: #2E6F40;
+  --color-warning: #8F5B00;
+
+  --color-light-primary: #012D1D;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #1B4332;
+  --color-light-on-primary-container: #C1ECD4;
+  --color-light-secondary: #3F665C;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #BEE8DC;
+  --color-light-on-secondary-container: #0D372F;
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+  --color-light-surface: #FBF9F6;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F5F3F0;
+  --color-light-surface-container: #EFEEEB;
+  --color-light-surface-container-high: #EAE8E5;
+  --color-light-surface-container-highest: #E4E2DF;
+  --color-light-on-surface: #1B1C1A;
+  --color-light-surface-variant: #DDE4DE;
+  --color-light-on-surface-variant: #414844;
+  --color-light-outline: #717973;
+  --color-light-outline-variant: #C1C8C2;
+
+  --color-dark-primary: #A5D0B9;
+  --color-dark-on-primary: #0E3727;
+  --color-dark-primary-container: #1B4332;
+  --color-dark-on-primary-container: #C1ECD4;
+  --color-dark-secondary: #A6CFC3;
+  --color-dark-on-secondary: #0D372F;
+  --color-dark-secondary-container: #274E45;
+  --color-dark-on-secondary-container: #C1EBDF;
+  --color-dark-error: #FFB4AB;
+  --color-dark-on-error: #690005;
+  --color-dark-error-container: #93000A;
+  --color-dark-on-error-container: #FFDAD6;
+  --color-dark-surface: #131412;
+  --color-dark-surface-bright: #393938;
+  --color-dark-surface-container-lowest: #0E0E0D;
+  --color-dark-surface-container-low: #1B1C1A;
+  --color-dark-surface-container: #1F201E;
+  --color-dark-surface-container-high: #2A2A28;
+  --color-dark-surface-container-highest: #343533;
+  --color-dark-on-surface: #E4E2DF;
+  --color-dark-surface-variant: #414844;
+  --color-dark-on-surface-variant: #C1C8C2;
+  --color-dark-outline: #8B938D;
+  --color-dark-outline-variant: #414844;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-instrument-sans), sans-serif;
+  }
+
+  h1, h2.font-headline, h3.font-headline {
+    font-family: var(--font-wix-display), sans-serif;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

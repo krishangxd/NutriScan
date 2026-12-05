@@ -1,0 +1,6 @@
+{
+  "name": "FoodPrint",
+  "description": "Smart food freshness scanner, local pantry inventory tracker, and waste-aware recipe kitchen.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

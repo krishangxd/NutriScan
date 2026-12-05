@@ -1,0 +1,316 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Recipe Details — FoodPrint</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="a3b4b9e51af60e59===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'sage-accent': '#52796F',
+        'sage-tint': '#E6F0EA',
+        'success': '#2E6F40',
+        'on-success': '#FFFFFF',
+        'warning': '#8F5B00',
+        'on-warning': '#FFFFFF',
+        'light-primary': '#012D1D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1B4332',
+        'light-on-primary-container': '#C1ECD4',
+        'light-secondary': '#3F665C',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#BEE8DC',
+        'light-on-secondary-container': '#0D372F',
+        'light-tertiary': '#401B1B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#5A302F',
+        'light-on-tertiary-container': '#FFDAD8',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF9F6',
+        'light-on-background': '#1B1C1A',
+        'light-surface': '#FBF9F6',
+        'light-surface-dim': '#DBDAD7',
+        'light-surface-bright': '#FBF9F6',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F3F0',
+        'light-surface-container': '#EFEEEB',
+        'light-surface-container-high': '#EAE8E5',
+        'light-surface-container-highest': '#E4E2DF',
+        'light-on-surface': '#1B1C1A',
+        'light-surface-variant': '#DDE4DE',
+        'light-on-surface-variant': '#414844',
+        'light-outline': '#717973',
+        'light-outline-variant': '#C1C8C2',
+        'light-inverse-surface': '#30312F',
+        'light-inverse-on-surface': '#F2F0ED',
+        'light-inverse-primary': '#A5D0B9',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#A5D0B9',
+        'dark-on-primary': '#0E3727',
+        'dark-primary-container': '#1B4332',
+        'dark-on-primary-container': '#C1ECD4',
+        'dark-secondary': '#A6CFC3',
+        'dark-on-secondary': '#0D372F',
+        'dark-secondary-container': '#274E45',
+        'dark-on-secondary-container': '#C1EBDF',
+        'dark-tertiary': '#F5B7B4',
+        'dark-on-tertiary': '#4C2524',
+        'dark-tertiary-container': '#5A302F',
+        'dark-on-tertiary-container': '#FFDAD8',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131412',
+        'dark-on-background': '#E4E2DF',
+        'dark-surface': '#131412',
+        'dark-surface-dim': '#131412',
+        'dark-surface-bright': '#393938',
+        'dark-surface-container-lowest': '#0E0E0D',
+        'dark-surface-container-low': '#1B1C1A',
+        'dark-surface-container': '#1F201E',
+        'dark-surface-container-high': '#2A2A28',
+        'dark-surface-container-highest': '#343533',
+        'dark-on-surface': '#E4E2DF',
+        'dark-surface-variant': '#414844',
+        'dark-on-surface-variant': '#C1C8C2',
+        'dark-outline': '#8B938D',
+        'dark-outline-variant': '#414844',
+        'dark-inverse-surface': '#E4E2DF',
+        'dark-inverse-on-surface': '#30312F',
+        'dark-inverse-primary': '#3F6653',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '20px',
+      },
+      fontFamily: {
+        'display': ['"Wix Madefor Display"', 'sans-serif'],
+        'headline': ['"Wix Madefor Display"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Source+Code+Pro:wght@400;500;600&amp;family=Wix+Madefor+Display:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    @media print { .no-print { display: none !important; } }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="max-w-md mx-auto min-h-screen flex flex-col relative pb-28">
+    <!-- Contextual Header -->
+    <header class="sticky top-0 z-30 bg-light-surface/95 dark:bg-dark-surface/95 border-b border-light-outline-variant/50 dark:border-dark-outline-variant/50 px-page-margin py-3.5 flex items-center justify-between gap-gutter-sm no-print">
+      <a href="../smart-kitchen/SmartKitchen.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Back to Smart Kitchen" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface">
+        <span class="material-symbols-outlined text-[20px]">arrow_back</span>
+      </a>
+      <span data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface">Recipe Details</span>
+      <button id="copy-ingredients" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Copy ingredients" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface">
+        <span id="copy-icon" class="material-symbols-outlined text-[20px]">content_copy</span>
+      </button>
+    </header>
+
+    <main class="flex-1 px-page-margin pt-gutter-lg flex flex-col gap-gutter-lg">
+      <!-- Large Food Photograph -->
+      <div class="rounded-xl overflow-hidden bg-light-surface-container dark:bg-dark-surface-container">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrCLCgYHoN3HJCn-zOkhjTLKh163pAHiA_QJhQa5ZbpsBx3SExhgHeFv6lMduO38kssuONfdD-M13uCaWtgK6Sin6k6YkqmPXkLInj08DgxAllc3qF1W0QH349sx8wJhkHe_Gj-6ALCOuiRXLYzaP154njNmB5OKA1V8rbJviL7qN_PjiZVksxwohLNDyBDLItxGgHn47Ex4jbnq1WnYeGpJvPFyRXM9WUlm52tJ7mryvFeSoZeDMT8C8p1s" alt="Miso-Glazed Salmon Bowl" class="w-full h-60 object-cover" data-stitch-original-src="0396b097188c8c0d===../../images/salmon_miso_bowl.jpg">
+      </div>
+
+      <!-- Title & Prep Time -->
+      <section class="flex flex-col gap-gutter-xs">
+        <div class="flex items-center gap-gutter-sm">
+          <span data-design-text-token="label-sm" class="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-body text-label-sm">22 min prep</span>
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">2 servings · Waste-aware</span>
+        </div>
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Miso-Glazed Salmon Bowl</h1>
+      </section>
+
+      <!-- Estimated Nutritional Information -->
+      <section aria-label="Estimated nutrition" class="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 rounded-lg p-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface">Estimated nutrition</h2>
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Per serving</span>
+        </div>
+        <div class="grid grid-cols-4 gap-gutter-sm text-center">
+          <div class="bg-light-surface-container-low dark:bg-dark-surface-container rounded-md p-2.5">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface tabular-nums">540</p>
+            <p data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">kcal</p>
+          </div>
+          <div class="bg-light-surface-container-low dark:bg-dark-surface-container rounded-md p-2.5">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface tabular-nums">38g</p>
+            <p data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Protein</p>
+          </div>
+          <div class="bg-light-surface-container-low dark:bg-dark-surface-container rounded-md p-2.5">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface tabular-nums">42g</p>
+            <p data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Carbs</p>
+          </div>
+          <div class="bg-light-surface-container-low dark:bg-dark-surface-container rounded-md p-2.5">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface tabular-nums">24g</p>
+            <p data-design-text-token="label-sm" class="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Fat</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Ingredients Available & Missing -->
+      <section aria-label="Ingredients" class="flex flex-col gap-gutter-sm">
+        <h2 data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface">Ingredients</h2>
+        <div id="ingredients-list" class="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 rounded-lg divide-y divide-light-outline-variant/40 dark:divide-dark-outline-variant/40">
+          <div class="px-gutter-md py-3 flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Wild sockeye salmon (220g)</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-body text-label-sm">In Fridge</span>
+          </div>
+          <div class="px-gutter-md py-3 flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Organic baby spinach (140g)</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-body text-label-sm">In Fridge</span>
+          </div>
+          <div class="px-gutter-md py-3 flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Hass avocado (1 ripe, sliced)</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-body text-label-sm">In Fridge</span>
+          </div>
+          <div class="px-gutter-md py-3 flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">White shiro miso paste (1.5 tbsp)</span>
+            <span class="px-2.5 py-0.5 rounded-full border border-light-outline-variant dark:border-dark-outline-variant text-warning font-body text-label-sm">Missing</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cooking Instructions -->
+      <section aria-label="Cooking instructions" class="flex flex-col gap-gutter-sm">
+        <h2 data-design-text-token="title-md" class="font-body text-title-md text-light-on-surface dark:text-dark-on-surface">Instructions</h2>
+        <ol class="flex flex-col gap-gutter-sm">
+          <li class="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 rounded-lg p-gutter-md flex items-center gap-gutter-sm">
+            <input type="checkbox" aria-label="Step 1 complete" class="rounded border-light-outline-variant text-light-primary focus:ring-light-primary">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Whisk shiro miso with 1 tsp warm water and 1 tsp sesame oil; brush evenly over pat-dried fillets.</p>
+          </li>
+          <li class="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 rounded-lg p-gutter-md flex items-center gap-gutter-sm">
+            <input type="checkbox" aria-label="Step 2 complete" class="rounded border-light-outline-variant text-light-primary focus:ring-light-primary">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Roast on parchment at 200°C for 12–14 minutes until internal temp reaches 63°C and edges caramelize.</p>
+          </li>
+          <li class="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 rounded-lg p-gutter-md flex items-center gap-gutter-sm">
+            <input type="checkbox" aria-label="Step 3 complete" class="rounded border-light-outline-variant text-light-primary focus:ring-light-primary">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Divide warm rice, baby spinach, and sliced avocado into two bowls, then top with salmon.</p>
+          </li>
+        </ol>
+      </section>
+    </main>
+
+    <!-- Sticky Start Cooking Bar -->
+    <div class="fixed bottom-0 left-0 right-0 z-40 no-print">
+      <div class="max-w-md mx-auto bg-light-surface/95 dark:bg-dark-surface/95 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 px-page-margin py-3.5">
+        <button id="start-cooking-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shadow-sm hover:bg-light-primary-container active:scale-[0.98] transition-transform duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">play_arrow</span>
+          <span data-design-text-token="label-lg" class="font-body text-label-lg">Start Cooking</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Confirmation Modal -->
+    <div id="cooking-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" class="hidden fixed inset-0 z-50 bg-light-scrim/50 flex items-end sm:items-center justify-center p-gutter-md">
+      <div class="w-full max-w-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low rounded-xl p-gutter-xl shadow-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 id="modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Ready to cook?</h2>
+          <button id="close-modal" type="button" aria-label="Close modal" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">We&#39;ll keep your screen awake and mark salmon, spinach, and avocado as used when you finish.</p>
+        <div class="flex items-center justify-end gap-gutter-sm">
+          <button id="cancel-modal" type="button" class="px-gutter-md py-2 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-body text-label-lg">Not now</button>
+          <button id="confirm-cook" type="button" class="px-gutter-lg py-2 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body text-label-lg">Begin (22m)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      try {
+        if (localStorage.getItem('foodprint-theme') === 'dark') document.documentElement.classList.add('dark');
+      } catch (e) {}
+
+      const copyBtn = document.getElementById('copy-ingredients');
+      const copyIcon = document.getElementById('copy-icon');
+      copyBtn.addEventListener('click', function() {
+        const text = 'Wild salmon fillets (2), Organic baby spinach (2 cups), Hass avocado (1), White miso paste (2 tbsp)';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(function(){});
+        }
+        copyIcon.textContent = 'check';
+        setTimeout(function() { copyIcon.textContent = 'content_copy'; }, 1800);
+      });
+
+      const modal = document.getElementById('cooking-modal');
+      const openBtn = document.getElementById('start-cooking-btn');
+      const closeBtn = document.getElementById('close-modal');
+      const cancelBtn = document.getElementById('cancel-modal');
+      const confirmBtn = document.getElementById('confirm-cook');
+
+      function closeModal() { modal.classList.add('hidden'); }
+      openBtn.addEventListener('click', function() { modal.classList.remove('hidden'); });
+      closeBtn.addEventListener('click', closeModal);
+      cancelBtn.addEventListener('click', closeModal);
+      confirmBtn.addEventListener('click', function() {
+        closeModal();
+        openBtn.querySelector('span:last-child').textContent = 'Cooking in progress · 22:00';
+      });
+    })();
+  </script>
+
+
+</body></html>

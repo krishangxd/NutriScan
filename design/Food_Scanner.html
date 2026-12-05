@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Food Scanner — FoodPrint</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="a3b4b9e51af60e59===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'sage-accent': '#52796F',
+        'sage-tint': '#E6F0EA',
+        'success': '#2E6F40',
+        'on-success': '#FFFFFF',
+        'warning': '#8F5B00',
+        'on-warning': '#FFFFFF',
+        'light-primary': '#012D1D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1B4332',
+        'light-on-primary-container': '#C1ECD4',
+        'light-secondary': '#3F665C',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#BEE8DC',
+        'light-on-secondary-container': '#0D372F',
+        'light-tertiary': '#401B1B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#5A302F',
+        'light-on-tertiary-container': '#FFDAD8',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF9F6',
+        'light-on-background': '#1B1C1A',
+        'light-surface': '#FBF9F6',
+        'light-surface-dim': '#DBDAD7',
+        'light-surface-bright': '#FBF9F6',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F3F0',
+        'light-surface-container': '#EFEEEB',
+        'light-surface-container-high': '#EAE8E5',
+        'light-surface-container-highest': '#E4E2DF',
+        'light-on-surface': '#1B1C1A',
+        'light-surface-variant': '#DDE4DE',
+        'light-on-surface-variant': '#414844',
+        'light-outline': '#717973',
+        'light-outline-variant': '#C1C8C2',
+        'light-inverse-surface': '#30312F',
+        'light-inverse-on-surface': '#F2F0ED',
+        'light-inverse-primary': '#A5D0B9',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#A5D0B9',
+        'dark-on-primary': '#0E3727',
+        'dark-primary-container': '#1B4332',
+        'dark-on-primary-container': '#C1ECD4',
+        'dark-secondary': '#A6CFC3',
+        'dark-on-secondary': '#0D372F',
+        'dark-secondary-container': '#274E45',
+        'dark-on-secondary-container': '#C1EBDF',
+        'dark-tertiary': '#F5B7B4',
+        'dark-on-tertiary': '#4C2524',
+        'dark-tertiary-container': '#5A302F',
+        'dark-on-tertiary-container': '#FFDAD8',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131412',
+        'dark-on-background': '#E4E2DF',
+        'dark-surface': '#131412',
+        'dark-surface-dim': '#131412',
+        'dark-surface-bright': '#393938',
+        'dark-surface-container-lowest': '#0E0E0D',
+        'dark-surface-container-low': '#1B1C1A',
+        'dark-surface-container': '#1F201E',
+        'dark-surface-container-high': '#2A2A28',
+        'dark-surface-container-highest': '#343533',
+        'dark-on-surface': '#E4E2DF',
+        'dark-surface-variant': '#414844',
+        'dark-on-surface-variant': '#C1C8C2',
+        'dark-outline': '#8B938D',
+        'dark-outline-variant': '#414844',
+        'dark-inverse-surface': '#E4E2DF',
+        'dark-inverse-on-surface': '#30312F',
+        'dark-inverse-primary': '#3F6653',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '20px',
+      },
+      fontFamily: {
+        'display': ['"Wix Madefor Display"', 'sans-serif'],
+        'headline': ['"Wix Madefor Display"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Source+Code+Pro:wght@400;500;600&amp;family=Wix+Madefor+Display:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+  <div class="max-w-md mx-auto min-h-screen flex flex-col relative bg-dark-surface-container-lowest">
+    <!-- Contextual Camera Header -->
+    <header class="sticky top-0 z-30 px-page-margin py-4 flex items-center justify-between gap-gutter-sm bg-dark-surface-container-lowest/90">
+      <a href="../home-scan/HomeScan.html" data-component-id="button-icon-dark" data-component-type="button" data-component-variant="icon" aria-label="Back to Home" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-bright active:scale-95 transition-transform duration-state-change">
+        <span class="material-symbols-outlined text-[20px]">arrow_back</span>
+      </a>
+      <span data-design-text-token="title-md" class="font-body text-title-md text-dark-on-surface">Food Scanner</span>
+      <button id="flash-toggle" data-component-id="button-icon-dark" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle flash" aria-pressed="false" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-dark-surface-container-high text-dark-on-surface hover:bg-dark-surface-bright active:scale-95 transition-transform duration-state-change">
+        <span id="flash-icon" class="material-symbols-outlined text-[20px]">flash_off</span>
+      </button>
+    </header>
+
+    <!-- Full Camera Viewfinder -->
+    <main class="flex-1 flex flex-col justify-between px-page-margin pb-gutter-xl gap-gutter-lg">
+      <!-- Viewfinder Frame -->
+      <div class="relative flex-1 min-h-[420px] rounded-xl overflow-hidden bg-dark-surface-container border border-dark-outline-variant/40 flex items-center justify-center">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrCRGN6oYNrCmJnQmkqBm1Gf_v4g-SQj3gEUV69g6btGgdwNwXqxbCz5YIsgwYbNwCJxt-n0OKqi5-_Hr160OP1sOPqwcDgCSrnP9GKMJGHnLopsXwQsXTFqVUX5EDQB5KvLzG-u6Krfq47Yrs4y_NzIorAqBb7CgGKBc_9_iHBD_v5ljkY-cvYM9I0nIkVdOuQrPveJmnVTQKj1Sk5tAo3puf4-7nygfh9mltJoooFKzSOgA1zY8g" alt="Camera preview showing Hass avocados" class="absolute inset-0 w-full h-full object-cover opacity-90" data-stitch-original-src="cb23ee2682c90aff===../../images/avocado_scan.jpg">
+        <div class="absolute inset-0 bg-dark-scrim/25"></div>
+
+        <!-- Food Detection Frame -->
+        <div class="relative z-10 w-64 h-64 flex flex-col items-center justify-center">
+          <span class="absolute top-0 left-0 w-8 h-8 border-t-2 border-l-2 border-dark-primary rounded-tl-lg"></span>
+          <span class="absolute top-0 right-0 w-8 h-8 border-t-2 border-r-2 border-dark-primary rounded-tr-lg"></span>
+          <span class="absolute bottom-0 left-0 w-8 h-8 border-b-2 border-l-2 border-dark-primary rounded-bl-lg"></span>
+          <span class="absolute bottom-0 right-0 w-8 h-8 border-b-2 border-r-2 border-dark-primary rounded-br-lg"></span>
+
+          <!-- Detection Pill -->
+          <div class="px-3.5 py-1.5 rounded-full bg-dark-surface-container-lowest/90 border border-dark-primary/50 flex items-center gap-gutter-xs">
+            <span class="w-2 h-2 rounded-full bg-dark-primary"></span>
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-dark-on-surface">Subject centered</span>
+          </div>
+        </div>
+
+        <!-- Loading / Analyzing Overlay (Hidden by default) -->
+        <div id="analyzing-overlay" class="hidden absolute inset-0 z-20 bg-dark-surface-container-lowest/90 flex flex-col items-center justify-center gap-gutter-md p-gutter-xl text-center">
+          <div class="w-12 h-12 rounded-full border-2 border-dark-primary border-t-transparent animate-spin"></div>
+          <div class="flex flex-col gap-gutter-xs">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-dark-on-surface">Assessing visible condition...</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Checking surface color, texture, and ripeness cues</p>
+          </div>
+        </div>
+
+        <!-- Error State Overlay (Hidden by default) -->
+        <div id="error-overlay" role="alert" class="hidden absolute inset-0 z-20 bg-dark-surface-container-lowest/95 flex flex-col items-center justify-center gap-gutter-md p-gutter-xl text-center">
+          <span class="w-12 h-12 rounded-full bg-dark-error-container text-dark-on-error-container inline-flex items-center justify-center">
+            <span class="material-symbols-outlined text-[24px]">error_outline</span>
+          </span>
+          <div class="flex flex-col gap-gutter-xs">
+            <p data-design-text-token="title-md" class="font-body text-title-md text-dark-on-surface">Could not read food clearly</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Move closer in natural light and keep one item inside the frame.</p>
+          </div>
+          <button id="retry-scan" type="button" class="px-gutter-lg py-2.5 rounded-full bg-dark-primary text-dark-on-primary font-body text-label-lg">Try Again</button>
+        </div>
+      </div>
+
+      <!-- Simple Scanning Instructions -->
+      <div class="bg-dark-surface-container-low rounded-lg p-3.5 flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-dark-primary text-[20px]">wb_sunny</span>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Place one item on a plain surface in natural light.</p>
+        </div>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-dark-primary px-2 py-0.5 rounded-full bg-dark-surface-container-high shrink-0">1x · Auto</span>
+      </div>
+
+      <!-- Capture & Gallery Controls -->
+      <div class="flex items-center justify-between gap-gutter-md px-gutter-sm">
+        <a href="../analysis-results/AnalysisResults.html" class="flex flex-col items-center gap-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+          <span class="w-12 h-12 rounded-full bg-dark-surface-container-high inline-flex items-center justify-center">
+            <span class="material-symbols-outlined text-[22px]">photo_library</span>
+          </span>
+          <span data-design-text-token="label-sm" class="font-body text-label-sm">Gallery</span>
+        </a>
+
+        <button id="capture-btn" type="button" aria-label="Capture food photo" class="w-20 h-20 rounded-full border-4 border-dark-primary p-1.5 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+          <span class="w-full h-full rounded-full bg-dark-on-surface inline-block"></span>
+        </button>
+
+        <a href="../analysis-results/AnalysisResults.html" class="flex flex-col items-center gap-gutter-xs text-dark-on-surface-variant hover:text-dark-on-surface">
+          <span class="w-12 h-12 rounded-full bg-dark-surface-container-high inline-flex items-center justify-center">
+            <span class="material-symbols-outlined text-[22px]">history</span>
+          </span>
+          <span data-design-text-token="label-sm" class="font-body text-label-sm">Recent</span>
+        </a>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function() {
+      const flashBtn = document.getElementById('flash-toggle');
+      const flashIcon = document.getElementById('flash-icon');
+      flashBtn.addEventListener('click', function() {
+        const on = flashBtn.getAttribute('aria-pressed') === 'true';
+        flashBtn.setAttribute('aria-pressed', String(!on));
+        flashIcon.textContent = on ? 'flash_off' : 'flash_on';
+      });
+
+      const captureBtn = document.getElementById('capture-btn');
+      const analyzing = document.getElementById('analyzing-overlay');
+      const errorOverlay = document.getElementById('error-overlay');
+      const retryBtn = document.getElementById('retry-scan');
+
+      captureBtn.addEventListener('click', function() {
+        analyzing.classList.remove('hidden');
+        setTimeout(function() {
+          window.location.href = '../analysis-results/AnalysisResults.html';
+        }, 900);
+      });
+
+      retryBtn.addEventListener('click', function() {
+        errorOverlay.classList.add('hidden');
+      });
+    })();
+  </script>
+
+
+</body></html>

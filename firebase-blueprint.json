@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Non-PII NutriScan user account preferences and onboarding state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "onboardingCompleted": { "type": "boolean" },
+        "metricUnits": { "type": "boolean" },
+        "freshnessReminders": { "type": "boolean" },
+        "keepPhotosLocal": { "type": "boolean" },
+        "themePreference": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "onboardingCompleted", "metricUnits", "freshnessReminders", "keepPhotosLocal", "themePreference", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document for authenticated user email and avatar URL.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "FoodItem": {
+      "title": "FoodItem",
+      "description": "User-owned food inventory record with latest assessment summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["produce", "dairy", "bakery", "protein", "pantry", "prepared", "beverage", "other"] },
+        "quantityAmount": { "type": "number" },
+        "quantityUnit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "purchaseDate": { "type": "string", "maxLength": 32 },
+        "openingDate": { "type": "string", "maxLength": 32 },
+        "storageLocation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "storageConditions": { "type": "string", "maxLength": 240 },
+        "consumptionStatus": { "type": "string", "enum": ["active", "consumed", "discarded"] },
+        "latestSuitability": { "type": "string", "enum": ["suitable_for_use", "inspect_carefully", "do_not_recommend", "unassessed"] },
+        "latestConditionSummary": { "type": "string", "maxLength": 400 },
+        "latestFreshnessWindow": { "type": "string", "maxLength": 200 },
+        "latestConfidence": { "type": "integer" },
+        "latestUncertaintyLevel": { "type": "string", "enum": ["Low", "Moderate", "High", "Unassessed"] },
+        "photoId": { "type": "string", "maxLength": 64 },
+        "scanCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "name", "category", "quantityAmount", "quantityUnit",
+        "purchaseDate", "openingDate", "storageLocation", "storageConditions",
+        "consumptionStatus", "latestSuitability", "latestConditionSummary",
+        "latestFreshnessWindow", "latestConfidence", "latestUncertaintyLevel",
+        "photoId", "scanCount", "createdAt", "updatedAt"
+      ]
+    },
+    "ScanAssessment": {
+      "title": "ScanAssessment",
+      "description": "Immutable historical scan and condition assessment record attached to a FoodItem.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "foodItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "capturedSource": { "type": "string", "enum": ["camera", "gallery"] },
+        "photoId": { "type": "string", "maxLength": 64 },
+        "detectedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "detectedCategory": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "visibleCondition": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "abnormalities": { "type": "array" },
+        "estimatedFreshness": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "suitabilityStatus": { "type": "string", "enum": ["suitable_for_use", "inspect_carefully", "do_not_recommend"] },
+        "confidenceScore": { "type": "integer" },
+        "uncertaintyLevel": { "type": "string", "enum": ["Low", "Moderate", "High"] },
+        "uncertaintyNote": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "canDetermine": { "type": "array" },
+        "cannotDetermine": { "type": "array" },
+        "storageRecommendation": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "caloriesNote": { "type": "string", "maxLength": 160 },
+        "contextPurchaseDate": { "type": "string", "maxLength": 32 },
+        "contextOpeningDate": { "type": "string", "maxLength": 32 },
+        "contextStorageConditions": { "type": "string", "maxLength": 240 },
+        "modelVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "foodItemId", "capturedSource", "photoId", "detectedName",
+        "detectedCategory", "visibleCondition", "abnormalities", "estimatedFreshness",
+        "suitabilityStatus", "confidenceScore", "uncertaintyLevel", "uncertaintyNote",
+        "canDetermine", "cannotDetermine", "storageRecommendation", "caloriesNote",
+        "contextPurchaseDate", "contextOpeningDate", "contextStorageConditions",
+        "modelVersion", "createdAt"
+      ]
+    },
+    "SavedRecipe": {
+      "title": "SavedRecipe",
+      "description": "Structured, validated Smart Kitchen recipe saved for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "prepMinutes": { "type": "integer" },
+        "servings": { "type": "integer" },
+        "healthPriorityInput": { "type": "integer" },
+        "tastePriorityInput": { "type": "integer" },
+        "healthMatchScore": { "type": "integer" },
+        "tasteMatchScore": { "type": "integer" },
+        "calories": { "type": "integer" },
+        "proteinGrams": { "type": "integer" },
+        "carbsGrams": { "type": "integer" },
+        "fatGrams": { "type": "integer" },
+        "nutritionExplanation": { "type": "string", "maxLength": 400 },
+        "availableIngredients": { "type": "array" },
+        "missingIngredients": { "type": "array" },
+        "usedInventoryIds": { "type": "array" },
+        "steps": { "type": "array" },
+        "allergyWarnings": { "type": "array" },
+        "compatibilityStatus": { "type": "string", "enum": ["compatible", "caution", "blocked"] },
+        "isFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "title", "prepMinutes", "servings", "healthPriorityInput",
+        "tastePriorityInput", "healthMatchScore", "tasteMatchScore", "calories",
+        "proteinGrams", "carbsGrams", "fatGrams", "nutritionExplanation",
+        "availableIngredients", "missingIngredients", "usedInventoryIds", "steps",
+        "allergyWarnings", "compatibilityStatus", "isFavorite", "createdAt", "updatedAt"
+      ]
+    },
+    "CookingSession": {
+      "title": "CookingSession",
+      "description": "Guided Cooking Mode session with terminal completion state.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipeTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "status": { "type": "string", "enum": ["in_progress", "completed", "cancelled"] },
+        "totalMinutes": { "type": "integer" },
+        "completedStepIndices": { "type": "array" },
+        "inventoryUpdated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "recipeId", "recipeTitle", "status", "totalMinutes",
+        "completedStepIndices", "inventoryUpdated", "createdAt", "updatedAt"
+      ]
+    },
+    "NutritionProfile": {
+      "title": "NutritionProfile",
+      "description": "Optional sensitive personal nutrition profile isolated per user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "allergies": { "type": "array" },
+        "intolerances": { "type": "array" },
+        "dietaryPreferences": { "type": "array" },
+        "customRestrictions": { "type": "array" },
+        "healthcareGuidanceNote": { "type": "string", "maxLength": 500 },
+        "proteinTargetGrams": { "type": "integer" },
+        "fiberTargetGrams": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "enabled", "allergies", "intolerances", "dietaryPreferences",
+        "customRestrictions", "healthcareGuidanceNote", "proteinTargetGrams",
+        "fiberTargetGrams", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user's non-PII profile settings and onboarding state."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document (docId='account') containing user email and avatar URL."
+    },
+    "/users/{userId}/foodItems/{itemId}": {
+      "schema": { "$ref": "#/entities/FoodItem" },
+      "description": "User's personal My Food inventory items."
+    },
+    "/users/{userId}/foodItems/{itemId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/ScanAssessment" },
+      "description": "Immutable historical scan assessments for a specific FoodItem."
+    },
+    "/users/{userId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/SavedRecipe" },
+      "description": "Structured recipes generated or saved in Smart Kitchen."
+    },
+    "/users/{userId}/cookingSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CookingSession" },
+      "description": "Active and completed Cooking Mode runs with terminal status lock."
+    },
+    "/users/{userId}/nutrition/{docId}": {
+      "schema": { "$ref": "#/entities/NutritionProfile" },
+      "description": "Optional sensitive personal nutrition profile (docId='profile')."
+    }
+  }
+}

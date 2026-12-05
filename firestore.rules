@@ -1,0 +1,427 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringListBounded(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function isIntListBounded(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is int);
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'onboardingCompleted', 'metricUnits',
+          'freshnessReminders', 'keepPhotosLocal', 'themePreference',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'onboardingCompleted', 'metricUnits',
+          'freshnessReminders', 'keepPhotosLocal', 'themePreference',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStringBounded(data.displayName, 1, 100)
+        && data.onboardingCompleted is bool
+        && data.metricUnits is bool
+        && data.freshnessReminders is bool
+        && data.keepPhotosLocal is bool
+        && data.themePreference in ['light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStringBounded(data.email, 3, 200)
+        && isStringBounded(data.photoUrl, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFoodItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'quantityAmount', 'quantityUnit',
+          'purchaseDate', 'openingDate', 'storageLocation', 'storageConditions',
+          'consumptionStatus', 'latestSuitability', 'latestConditionSummary',
+          'latestFreshnessWindow', 'latestConfidence', 'latestUncertaintyLevel',
+          'photoId', 'scanCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'quantityAmount', 'quantityUnit',
+          'purchaseDate', 'openingDate', 'storageLocation', 'storageConditions',
+          'consumptionStatus', 'latestSuitability', 'latestConditionSummary',
+          'latestFreshnessWindow', 'latestConfidence', 'latestUncertaintyLevel',
+          'photoId', 'scanCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 120)
+        && data.category in ['produce', 'dairy', 'bakery', 'protein', 'pantry', 'prepared', 'beverage', 'other']
+        && (data.quantityAmount is int || data.quantityAmount is float)
+        && data.quantityAmount >= 0 && data.quantityAmount <= 10000
+        && isStringBounded(data.quantityUnit, 1, 32)
+        && isStringBounded(data.purchaseDate, 0, 32)
+        && isStringBounded(data.openingDate, 0, 32)
+        && isStringBounded(data.storageLocation, 1, 80)
+        && isStringBounded(data.storageConditions, 0, 240)
+        && data.consumptionStatus in ['active', 'consumed', 'discarded']
+        && data.latestSuitability in ['suitable_for_use', 'inspect_carefully', 'do_not_recommend', 'unassessed']
+        && isStringBounded(data.latestConditionSummary, 0, 400)
+        && isStringBounded(data.latestFreshnessWindow, 0, 200)
+        && data.latestConfidence is int && data.latestConfidence >= 0 && data.latestConfidence <= 100
+        && data.latestUncertaintyLevel in ['Low', 'Moderate', 'High', 'Unassessed']
+        && isStringBounded(data.photoId, 0, 64)
+        && data.scanCount is int && data.scanCount >= 0 && data.scanCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScanAssessment(data, userId, itemId) {
+      return data.keys().hasAll([
+          'ownerId', 'foodItemId', 'capturedSource', 'photoId', 'detectedName',
+          'detectedCategory', 'visibleCondition', 'abnormalities', 'estimatedFreshness',
+          'suitabilityStatus', 'confidenceScore', 'uncertaintyLevel', 'uncertaintyNote',
+          'canDetermine', 'cannotDetermine', 'storageRecommendation', 'caloriesNote',
+          'contextPurchaseDate', 'contextOpeningDate', 'contextStorageConditions',
+          'modelVersion', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'foodItemId', 'capturedSource', 'photoId', 'detectedName',
+          'detectedCategory', 'visibleCondition', 'abnormalities', 'estimatedFreshness',
+          'suitabilityStatus', 'confidenceScore', 'uncertaintyLevel', 'uncertaintyNote',
+          'canDetermine', 'cannotDetermine', 'storageRecommendation', 'caloriesNote',
+          'contextPurchaseDate', 'contextOpeningDate', 'contextStorageConditions',
+          'modelVersion', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.foodItemId == itemId
+        && isValidId(data.ownerId)
+        && isValidId(data.foodItemId)
+        && data.capturedSource in ['camera', 'gallery']
+        && isStringBounded(data.photoId, 0, 64)
+        && isStringBounded(data.detectedName, 1, 120)
+        && isStringBounded(data.detectedCategory, 1, 40)
+        && isStringBounded(data.visibleCondition, 1, 500)
+        && isStringListBounded(data.abnormalities, 10)
+        && isStringBounded(data.estimatedFreshness, 1, 300)
+        && data.suitabilityStatus in ['suitable_for_use', 'inspect_carefully', 'do_not_recommend']
+        && data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100
+        && data.uncertaintyLevel in ['Low', 'Moderate', 'High']
+        && isStringBounded(data.uncertaintyNote, 1, 400)
+        && isStringListBounded(data.canDetermine, 6)
+        && isStringListBounded(data.cannotDetermine, 6)
+        && isStringBounded(data.storageRecommendation, 1, 500)
+        && isStringBounded(data.caloriesNote, 0, 160)
+        && isStringBounded(data.contextPurchaseDate, 0, 32)
+        && isStringBounded(data.contextOpeningDate, 0, 32)
+        && isStringBounded(data.contextStorageConditions, 0, 240)
+        && isStringBounded(data.modelVersion, 1, 64)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedRecipe(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'prepMinutes', 'servings', 'healthPriorityInput',
+          'tastePriorityInput', 'healthMatchScore', 'tasteMatchScore', 'calories',
+          'proteinGrams', 'carbsGrams', 'fatGrams', 'nutritionExplanation',
+          'availableIngredients', 'missingIngredients', 'usedInventoryIds', 'steps',
+          'allergyWarnings', 'compatibilityStatus', 'isFavorite', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'prepMinutes', 'servings', 'healthPriorityInput',
+          'tastePriorityInput', 'healthMatchScore', 'tasteMatchScore', 'calories',
+          'proteinGrams', 'carbsGrams', 'fatGrams', 'nutritionExplanation',
+          'availableIngredients', 'missingIngredients', 'usedInventoryIds', 'steps',
+          'allergyWarnings', 'compatibilityStatus', 'isFavorite', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 140)
+        && data.prepMinutes is int && data.prepMinutes >= 1 && data.prepMinutes <= 480
+        && data.servings is int && data.servings >= 1 && data.servings <= 24
+        && data.healthPriorityInput is int && data.healthPriorityInput >= 0 && data.healthPriorityInput <= 100
+        && data.tastePriorityInput is int && data.tastePriorityInput >= 0 && data.tastePriorityInput <= 100
+        && data.healthMatchScore is int && data.healthMatchScore >= 0 && data.healthMatchScore <= 100
+        && data.tasteMatchScore is int && data.tasteMatchScore >= 0 && data.tasteMatchScore <= 100
+        && data.calories is int && data.calories >= 0 && data.calories <= 5000
+        && data.proteinGrams is int && data.proteinGrams >= 0 && data.proteinGrams <= 500
+        && data.carbsGrams is int && data.carbsGrams >= 0 && data.carbsGrams <= 500
+        && data.fatGrams is int && data.fatGrams >= 0 && data.fatGrams <= 500
+        && isStringBounded(data.nutritionExplanation, 0, 400)
+        && isStringListBounded(data.availableIngredients, 20)
+        && isStringListBounded(data.missingIngredients, 20)
+        && isStringListBounded(data.usedInventoryIds, 20)
+        && isStringListBounded(data.steps, 20)
+        && isStringListBounded(data.allergyWarnings, 10)
+        && data.compatibilityStatus in ['compatible', 'caution', 'blocked']
+        && data.isFavorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCookingSession(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'recipeId', 'recipeTitle', 'status', 'totalMinutes',
+          'completedStepIndices', 'inventoryUpdated', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'recipeId', 'recipeTitle', 'status', 'totalMinutes',
+          'completedStepIndices', 'inventoryUpdated', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidId(data.recipeId)
+        && isStringBounded(data.recipeTitle, 1, 140)
+        && data.status in ['in_progress', 'completed', 'cancelled']
+        && data.totalMinutes is int && data.totalMinutes >= 1 && data.totalMinutes <= 480
+        && isIntListBounded(data.completedStepIndices, 30)
+        && data.inventoryUpdated is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNutritionProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
+          'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
+          'fiberTargetGrams', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
+          'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
+          'fiberTargetGrams', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.enabled is bool
+        && isStringListBounded(data.allergies, 25)
+        && isStringListBounded(data.intolerances, 25)
+        && isStringListBounded(data.dietaryPreferences, 15)
+        && isStringListBounded(data.customRestrictions, 20)
+        && isStringBounded(data.healthcareGuidanceNote, 0, 500)
+        && data.proteinTargetGrams is int && data.proteinTargetGrams >= 10 && data.proteinTargetGrams <= 400
+        && data.fiberTargetGrams is int && data.fiberTargetGrams >= 5 && data.fiberTargetGrams <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. User Account Document (Non-PII Preferences)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'metricUnits', 'freshnessReminders', 'keepPhotosLocal', 'themePreference', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['themePreference', 'updatedAt'])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Isolated Private PII Subcollection (docId == 'account')
+      match /private/{docId} {
+        allow get: if isOwner(userId) && docId == 'account';
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && docId == 'account'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && docId == 'account'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'photoUrl', 'updatedAt']);
+        allow delete: if isOwner(userId) && docId == 'account';
+      }
+
+      // 3. Personal Food Inventory
+      match /foodItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(itemId)
+          && isValidFoodItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(itemId)
+          && isValidFoodItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'quantityAmount', 'quantityUnit',
+              'purchaseDate', 'openingDate', 'storageLocation', 'storageConditions', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'consumptionStatus', 'quantityAmount', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'latestSuitability', 'latestConditionSummary', 'latestFreshnessWindow',
+              'latestConfidence', 'latestUncertaintyLevel', 'photoId', 'scanCount',
+              'purchaseDate', 'openingDate', 'storageConditions', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+
+        // 4. Immutable Scan History Subcollection (Master Gate + Atomicity Guarantee)
+        match /scans/{scanId} {
+          allow get: if isOwner(userId)
+            && isValidId(itemId)
+            && isValidId(scanId)
+            && existing().ownerId == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/foodItems/$(itemId));
+          allow list: if isOwner(userId)
+            && isValidId(itemId)
+            && resource.data.ownerId == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/foodItems/$(itemId));
+          allow create: if isOwner(userId)
+            && isValidId(itemId)
+            && isValidId(scanId)
+            && isValidScanAssessment(incoming(), userId, itemId)
+            && incoming().createdAt == request.time
+            && getAfter(/databases/$(database)/documents/users/$(userId)/foodItems/$(itemId)).data.ownerId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isOwner(userId)
+            && isValidId(itemId)
+            && isValidId(scanId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+
+      // 5. Smart Kitchen Saved / Generated Recipes
+      match /recipes/{recipeId} {
+        allow get: if isOwner(userId) && isValidId(recipeId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(recipeId)
+          && isValidSavedRecipe(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(recipeId)
+          && isValidSavedRecipe(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableIngredients', 'missingIngredients', 'allergyWarnings',
+              'compatibilityStatus', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(recipeId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 6. Guided Cooking Mode Sessions (Terminal State Locking)
+      match /cookingSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidCookingSession(incoming(), userId)
+          && incoming().status == 'in_progress'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/recipes/$(incoming().recipeId));
+        allow update: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidCookingSession(incoming(), userId)
+          && existing().status == 'in_progress'
+          && incoming().ownerId == existing().ownerId
+          && incoming().recipeId == existing().recipeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['completedStepIndices', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedStepIndices', 'inventoryUpdated', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 7. Isolated Sensitive Personal Nutrition Profile (docId == 'profile')
+      match /nutrition/{docId} {
+        allow get: if isOwner(userId) && docId == 'profile';
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && docId == 'profile'
+          && isValidNutritionProfile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && docId == 'profile'
+          && isValidNutritionProfile(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
+            'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
+            'fiberTargetGrams', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && docId == 'profile';
+      }
+    }
+  }
+}
