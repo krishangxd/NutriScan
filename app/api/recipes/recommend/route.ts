@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { recipeIntelligenceService } from '@/src/server/services/recipe-intelligence.service';
+import { formatGeminiRouteError } from '@/src/server/services/gemini-client';
 import type { CompatibilityStatus } from '@/src/lib/types';
 
 const InventoryItemSchema = z.object({
@@ -150,10 +151,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('Recipe recommendation error:', error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to generate Smart Kitchen recipes right now.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = formatGeminiRouteError(
+      error,
+      'Unable to generate Smart Kitchen recipes right now.'
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

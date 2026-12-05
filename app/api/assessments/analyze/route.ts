@@ -5,7 +5,10 @@ import {
   uncertaintyAssessmentService,
   visualConditionService,
 } from '@/src/server/services/food-intelligence.services';
-import { NUTRISCAN_AI_MODEL } from '@/src/server/services/gemini-client';
+import {
+  formatGeminiRouteError,
+  NUTRISCAN_AI_MODEL,
+} from '@/src/server/services/gemini-client';
 import { normalizeCategory, type AssessedUncertaintyLevel } from '@/src/lib/types';
 
 const AnalyzeRequestSchema = z.object({
@@ -100,10 +103,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('Food condition analysis error:', error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to run condition assessment right now.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = formatGeminiRouteError(
+      error,
+      'Unable to run condition assessment right now.'
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { recipeIntelligenceService } from '@/src/server/services/recipe-intelligence.service';
+import { formatGeminiRouteError } from '@/src/server/services/gemini-client';
 
 const SubstituteRequestSchema = z.object({
   recipeTitle: z.string().trim().min(1).max(140),
@@ -69,10 +70,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result);
   } catch (error) {
     console.error('Ingredient substitution error:', error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to suggest substitutions right now.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = formatGeminiRouteError(
+      error,
+      'Unable to suggest substitutions right now.'
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

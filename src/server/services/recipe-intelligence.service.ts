@@ -1,5 +1,5 @@
 import { Type } from '@google/genai';
-import { getGeminiClient, NUTRISCAN_AI_MODEL } from './gemini-client';
+import { generateContentWithRetry, NUTRISCAN_AI_MODEL } from './gemini-client';
 import {
   dietaryCompatibilityService,
   type NutritionProfileInput,
@@ -93,7 +93,6 @@ export class GeminiRecipeIntelligenceService
     );
 
     const targetCount = Math.min(3, Math.max(1, input.count ?? 3));
-    const ai = getGeminiClient();
 
     const inventoryText =
       suitableItems.length > 0
@@ -149,7 +148,7 @@ SAFETY RULES:
 - Never claim medical benefits, diagnose conditions, or prescribe medical diets.
 - Provide realistic per-serving nutritional estimates with an explicit uncertaintyNote.`;
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: prompt,
       config: {
@@ -330,7 +329,6 @@ SAFETY RULES:
     inventory: InventoryCandidateItem[];
     profile: NutritionProfileInput;
   }) {
-    const ai = getGeminiClient();
     const suitableNames = input.inventory
       .filter((i) => i.latestSuitability === 'suitable_for_use')
       .map((i) => i.name);
@@ -340,7 +338,7 @@ SAFETY RULES:
         ? `STRICTLY EXCLUDE ALLERGENS: ${input.profile.allergies.join(', ')}.`
         : '';
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: `Suggest 3 practical culinary substitutions for "${input.ingredientName}" in "${input.recipeTitle}".
 Available suitable items in user inventory: ${suitableNames.length > 0 ? suitableNames.join(', ') : 'None'}.
@@ -435,12 +433,11 @@ export class GeminiNutritionalAnalysisService
     servings: number;
     ingredients: RecipeIngredientItem[];
   }): Promise<RecipeNutritionInfo> {
-    const ai = getGeminiClient();
     const list = input.ingredients
       .map((i) => `- ${i.quantity} ${i.name}`)
       .join('\n');
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: `Estimate per-serving nutrition for "${input.title}" (${input.servings} servings) with ingredients:\n${list}\nNever make medical or diagnostic claims. Explain 2-3 factual nutritional properties and state an uncertainty note.`,
       config: {

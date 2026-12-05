@@ -1,5 +1,5 @@
 import { Type } from '@google/genai';
-import { getGeminiClient, NUTRISCAN_AI_MODEL } from './gemini-client';
+import { generateContentWithRetry, NUTRISCAN_AI_MODEL } from './gemini-client';
 import type { ModelCapabilities, ScanUserContext } from '../../lib/types';
 
 export interface ClassificationResult {
@@ -90,8 +90,7 @@ export class GeminiFoodClassificationService implements IFoodClassificationServi
     imageBase64: string,
     mimeType: string
   ): Promise<ClassificationResult> {
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: {
         parts: [
@@ -176,8 +175,7 @@ export class GeminiVisualConditionService implements IVisualConditionService {
     mimeType: string,
     foodName: string
   ): Promise<VisualConditionResult> {
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: {
         parts: [
@@ -239,7 +237,6 @@ export class GeminiFreshnessEstimationService
     visualCondition: VisualConditionResult;
     userContext: ScanUserContext;
   }): Promise<FreshnessEstimationResult> {
-    const ai = getGeminiClient();
     const contextSummary = [
       `Food: ${input.foodName} (${input.category})`,
       `Visible condition: ${input.visualCondition.visibleConditionSummary}`,
@@ -259,7 +256,7 @@ export class GeminiFreshnessEstimationService
         : 'Storage conditions: Not provided',
     ].join('\n');
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: `Given the observations and user-supplied storage history below, estimate typical home quality window and practical storage guidance.
 STRICT SAFETY RULES:

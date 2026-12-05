@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { foodClassificationService } from '@/src/server/services/food-intelligence.services';
+import { formatGeminiRouteError } from '@/src/server/services/gemini-client';
 import { normalizeCategory } from '@/src/lib/types';
 
 const IdentifyRequestSchema = z.object({
@@ -42,10 +43,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('Food identification error:', error);
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to identify the food photograph right now.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = formatGeminiRouteError(
+      error,
+      'Unable to identify the food photograph right now.'
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }
