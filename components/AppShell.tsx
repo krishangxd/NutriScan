@@ -23,6 +23,8 @@ import {
 import { useNutriScan } from './NutriScanProvider';
 import { SiteUtilities } from './SiteUtilities';
 import {
+  BUSINESS_DETAILS,
+  resetCookieConsent,
   SITE_CONTACT_EMAIL,
   SITE_CONTACT_PHONE_DISPLAY,
   SITE_CONTACT_PHONE_HREF,
@@ -110,9 +112,13 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
     };
   }, [pathname]);
 
-  // Keyboard shortcut `/` for site search
+  // Keyboard shortcuts: `/` for site search and `Escape` to close mobile drawer
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
       if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName;
@@ -130,7 +136,7 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [mobileMenuOpen]);
 
   const initials = (account?.displayName || privateInfo?.email || 'N')
     .split(/\s+/)
@@ -411,31 +417,60 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
                 </p>
               </div>
 
-              <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                <Link href="/" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  Home
-                </Link>
-                <Link href="/scanner" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  Scanner
-                </Link>
-                <Link href="/my-food" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  My Food
-                </Link>
-                <Link href="/kitchen" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  Smart Kitchen
-                </Link>
-                <Link href="/nutrition" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  Nutrition
-                </Link>
-                <Link href="/profile" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
-                  Profile & FAQ
-                </Link>
-                <a
-                  href="/sitemap.xml"
-                  className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition"
-                >
-                  Sitemap
-                </a>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  <Link href="/" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    Home
+                  </Link>
+                  <Link href="/scanner" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    Scanner
+                  </Link>
+                  <Link href="/my-food" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    My Food
+                  </Link>
+                  <Link href="/kitchen" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    Smart Kitchen
+                  </Link>
+                  <Link href="/nutrition" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    Nutrition
+                  </Link>
+                  <Link href="/profile" className="hover:text-light-on-surface dark:hover:text-dark-on-surface transition">
+                    Profile &amp; FAQ
+                  </Link>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  <Link href="/legal/privacy" className="hover:underline underline-offset-4">
+                    Privacy Policy
+                  </Link>
+                  <Link href="/legal/terms" className="hover:underline underline-offset-4">
+                    Terms of Service
+                  </Link>
+                  <Link href="/legal/cookies" className="hover:underline underline-offset-4">
+                    Cookie Policy
+                  </Link>
+                  <Link href="/legal/refund" className="hover:underline underline-offset-4">
+                    Refund Policy
+                  </Link>
+                  <Link href="/legal/compliance" className="hover:underline underline-offset-4">
+                    Business &amp; SDK Audit
+                  </Link>
+                  <Link href="/data-deletion" className="hover:underline underline-offset-4">
+                    Data Deletion
+                  </Link>
+                  <Link href="/unsubscribe" className="hover:underline underline-offset-4">
+                    Unsubscribe
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={resetCookieConsent}
+                    className="hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    Cookie Settings
+                  </button>
+                  <a href="/sitemap.xml" className="hover:underline underline-offset-4">
+                    Sitemap
+                  </a>
+                </div>
               </div>
             </div>
 
@@ -445,21 +480,24 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
                   href={`mailto:${SITE_CONTACT_EMAIL}`}
                   className="inline-flex items-center gap-1.5 hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline underline-offset-4"
                 >
-                  <Mail className="w-3.5 h-3.5" />
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{SITE_CONTACT_EMAIL}</span>
                 </a>
                 <a
                   href={SITE_CONTACT_PHONE_HREF}
                   className="inline-flex items-center gap-1.5 hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline underline-offset-4"
                 >
-                  <Phone className="w-3.5 h-3.5" />
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
                 </a>
+                <span>{BUSINESS_DETAILS.supportHours}</span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>Last updated: {SITE_LAST_UPDATED}</span>
                 <span aria-hidden="true">·</span>
-                <span>© {currentYear} NutriScan · nutriscan.brainsmiths.in</span>
+                <span>
+                  © {currentYear} {BUSINESS_DETAILS.operatorName} · {BUSINESS_DETAILS.domain}
+                </span>
               </div>
             </div>
           </div>

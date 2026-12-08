@@ -520,15 +520,73 @@ export default function ProfileSettingsPage() {
               </details>
             </section>
 
-            {/* Clear Account Data */}
-            <button
-              type="button"
-              onClick={() => setClearModalOpen(true)}
-              className="w-full min-h-[46px] px-5 py-3 rounded-2xl border border-light-error/55 dark:border-dark-error/55 text-light-error dark:text-dark-error text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-light-error-container/30 transition cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Clear My Account Data</span>
-            </button>
+            {/* Legal, Unsubscribe & Data Deletion Rights */}
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3">
+              <h2 className="font-headline font-semibold text-base">
+                Legal, Privacy &amp; Data Rights
+              </h2>
+              <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Review our transparent policies, manage email preferences, or submit a full account
+                and data deletion request anytime.
+              </p>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <Link
+                  href="/legal/privacy"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  Privacy Policy
+                </Link>
+                <Link
+                  href="/legal/terms"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  Terms of Service
+                </Link>
+                <Link
+                  href="/legal/cookies"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  Cookie Policy
+                </Link>
+                <Link
+                  href="/legal/refund"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  Refund Policy
+                </Link>
+                <Link
+                  href="/legal/compliance"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  SDK Audit &amp; Licenses
+                </Link>
+                <Link
+                  href="/unsubscribe"
+                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
+                >
+                  Email Unsubscribe
+                </Link>
+              </div>
+            </section>
+
+            {/* Clear Data & Permanent Data Deletion */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setClearModalOpen(true)}
+                className="min-h-[46px] px-4 py-3 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>Clear Pantry &amp; Scans</span>
+              </button>
+              <Link
+                href="/data-deletion"
+                className="min-h-[46px] px-4 py-3 rounded-2xl border border-light-error/55 dark:border-dark-error/55 text-light-error dark:text-dark-error text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-light-error-container/30 transition"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>Data Deletion Request</span>
+              </Link>
+            </div>
           </div>
         </div>
       </div>

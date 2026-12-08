@@ -24,6 +24,7 @@ import {
 import { useNutriScan } from './NutriScanProvider';
 import { SiteUtilities } from './SiteUtilities';
 import {
+  BUSINESS_DETAILS,
   SITE_CONTACT_EMAIL,
   SITE_CONTACT_PHONE_DISPLAY,
   SITE_CONTACT_PHONE_HREF,
@@ -40,6 +41,16 @@ const KNOWN_APP_ROUTES = new Set([
   '/nutrition',
   '/profile',
 ]);
+
+function isPublicComplianceRoute(pathname: string): boolean {
+  return (
+    pathname === '/api' ||
+    pathname.startsWith('/legal/') ||
+    pathname === '/legal' ||
+    pathname === '/unsubscribe' ||
+    pathname === '/data-deletion'
+  );
+}
 
 function isKnownRoute(pathname: string): boolean {
   if (KNOWN_APP_ROUTES.has(pathname)) return true;
@@ -82,14 +93,22 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     'email' | 'google' | 'guest' | null
   >(null);
 
+  // Explicit Form Consent & Age / Guardian Consent for Kids' Data (unchecked by default — zero dark patterns)
+  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
+  const [ageStatus, setAgeStatus] = useState<'unset' | '16_plus' | 'guardian'>(
+    'unset'
+  );
+  const [guardianEmail, setGuardianEmail] = useState('');
+
   // Onboarding state
   const [displayName, setDisplayName] = useState('');
   const [acknowledgedSafety, setAcknowledgedSafety] = useState(false);
+  const [onboardingAgeConfirmed, setOnboardingAgeConfirmed] = useState(false);
   const [savingOnboarding, setSavingOnboarding] = useState(false);
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
 
-  // Allow custom 404 page to render directly for unknown paths
-  if (!isKnownRoute(pathname)) {
+  // Allow public legal/compliance routes and custom 404 pages to render without requiring login
+  if (isPublicComplianceRoute(pathname) || !isKnownRoute(pathname)) {
     return <>{children}</>;
   }
 
@@ -148,9 +167,28 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (authMode === 'signup' && authFullName.trim().length < 2) {
-        setLocalAuthError('Please enter your name (at least 2 characters).');
-        return;
+      if (authMode === 'signup') {
+        if (!acceptedPolicies) {
+          setLocalAuthError(
+            'Please review and agree to the Privacy Policy and Terms of Service before creating an account.'
+          );
+          return;
+        }
+        if (ageStatus === 'unset') {
+          setLocalAuthError(
+            'Please confirm your age (16+) or provide parent/guardian consent for a minor.'
+          );
+          return;
+        }
+        if (
+          ageStatus === 'guardian' &&
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardianEmail.trim())
+        ) {
+          setLocalAuthError(
+            'Please enter a valid parent or legal guardian email address to confirm consent for a minor.'
+          );
+          return;
+        }
       }
 
       setSubmittingMethod('email');
@@ -410,7 +448,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                         htmlFor="auth-fullname"
                         className="block text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
                       >
-                        Full Name
+                        Display Name{' '}
+                        <span className="font-normal">(optional · data minimization)</span>
                       </label>
                       <input
                         id="auth-fullname"
@@ -492,17 +531,87 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     </div>
                   ) : null}
 
+                  {authMode === 'signup' ? (
+                    <div className="space-y-2.5 pt-1">
+                      <fieldset className="p-3 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/50 dark:border-dark-outline-variant/50 space-y-2">
+                        <legend className="text-[11px] font-semibold px-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Age &amp; Kids&apos; Data Consent (required)
+                        </legend>
+                        <label className="flex items-start gap-2 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="signup-age-consent"
+                            checked={ageStatus === '16_plus'}
+                            onChange={() => setAgeStatus('16_plus')}
+                            className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+                          />
+                          <span>I confirm that I am 16 years of age or older.</span>
+                        </label>
+                        <label className="flex items-start gap-2 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="signup-age-consent"
+                            checked={ageStatus === 'guardian'}
+                            onChange={() => setAgeStatus('guardian')}
+                            className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+                          />
+                          <span>
+                            I am a parent or legal guardian providing consent for a minor under 16.
+                          </span>
+                        </label>
+                        {ageStatus === 'guardian' ? (
+                          <div className="pt-1">
+                            <label
+                              htmlFor="guardian-email"
+                              className="block text-[11px] font-semibold mb-1 text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                            >
+                              Parent / Guardian Email (for verifiable consent)
+                            </label>
+                            <input
+                              id="guardian-email"
+                              type="email"
+                              value={guardianEmail}
+                              onChange={(e) => setGuardianEmail(e.target.value)}
+                              placeholder="parent@example.com"
+                              className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+                            />
+                          </div>
+                        ) : null}
+                      </fieldset>
+
+                      <label className="flex items-start gap-2 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={acceptedPolicies}
+                          onChange={(e) => setAcceptedPolicies(e.target.checked)}
+                          className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+                        />
+                        <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                          I agree to the{' '}
+                          <Link href="/legal/terms" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
+                            Terms of Service
+                          </Link>{' '}
+                          and{' '}
+                          <Link href="/legal/privacy" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
+                            Privacy Policy
+                          </Link>
+                          .
+                        </span>
+                      </label>
+                    </div>
+                  ) : null}
+
                   <button
                     type="submit"
                     disabled={submittingMethod !== null}
                     className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
                   >
                     {submittingMethod === 'email' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                     ) : null}
                     <span>
                       {authMode === 'signup'
-                        ? 'Create Account with Email'
+                        ? 'Create Free Account'
                         : authMode === 'reset'
                           ? 'Send Reset Link'
                           : 'Sign In with Email'}
@@ -561,10 +670,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
                 <div className="pt-3 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 space-y-2 text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   <div className="flex items-start gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0 mt-0.5" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0 mt-0.5" aria-hidden="true" />
                     <span>
-                      Personal nutrition and medical preferences stay private to
-                      your account and are never used for advertising.
+                      <strong>Data minimization &amp; free access:</strong> No payment card,
+                      phone number, or ad tracking required. Personal nutrition preferences stay
+                      private to your account.
                     </span>
                   </div>
                 </div>
@@ -574,36 +684,57 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         </main>
 
         <footer className="border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 py-6 px-5">
-          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <div className="max-w-5xl mx-auto space-y-3 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-              <a
-                href={`mailto:${SITE_CONTACT_EMAIL}`}
-                className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
-              >
-                <Mail className="w-3.5 h-3.5" />
-                <span>{SITE_CONTACT_EMAIL}</span>
-              </a>
-              <a
-                href={SITE_CONTACT_PHONE_HREF}
-                className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
-              </a>
-              <a
-                href="/sitemap.xml"
-                className="hover:underline underline-offset-4"
-              >
+              <Link href="/legal/privacy" className="hover:underline underline-offset-4">
+                Privacy Policy
+              </Link>
+              <Link href="/legal/terms" className="hover:underline underline-offset-4">
+                Terms of Service
+              </Link>
+              <Link href="/legal/cookies" className="hover:underline underline-offset-4">
+                Cookie Policy
+              </Link>
+              <Link href="/legal/refund" className="hover:underline underline-offset-4">
+                Refund Policy
+              </Link>
+              <Link href="/legal/compliance" className="hover:underline underline-offset-4">
+                Business &amp; SDK Audit
+              </Link>
+              <Link href="/data-deletion" className="hover:underline underline-offset-4">
+                Data Deletion
+              </Link>
+              <Link href="/unsubscribe" className="hover:underline underline-offset-4">
+                Unsubscribe
+              </Link>
+              <a href="/sitemap.xml" className="hover:underline underline-offset-4">
                 Sitemap
               </a>
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>Last updated: {SITE_LAST_UPDATED}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                © {new Date().getFullYear()} NutriScan ·
-                nutriscan.brainsmiths.in
-              </span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/30 dark:border-dark-outline-variant/30">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <a
+                  href={`mailto:${SITE_CONTACT_EMAIL}`}
+                  className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+                >
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{SITE_CONTACT_EMAIL}</span>
+                </a>
+                <a
+                  href={SITE_CONTACT_PHONE_HREF}
+                  className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+                >
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
+                </a>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>Last updated: {SITE_LAST_UPDATED}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  © {new Date().getFullYear()} {BUSINESS_DETAILS.operatorName} · {BUSINESS_DETAILS.domain}
+                </span>
+              </div>
             </div>
           </div>
         </footer>
@@ -665,6 +796,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         );
         return;
       }
+      if (!onboardingAgeConfirmed) {
+        setOnboardingError(
+          'Please confirm you are 16+ (or have parent/guardian consent) and agree to the Privacy Policy and Terms.'
+        );
+        return;
+      }
       setSavingOnboarding(true);
       setOnboardingError(null);
       try {
@@ -689,7 +826,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
               <span className="w-9 h-9 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
-                <Leaf className="w-5 h-5" />
+                <Leaf className="w-5 h-5" aria-hidden="true" />
               </span>
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
@@ -714,7 +851,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               htmlFor="onboarding-name"
               className="block text-sm font-medium"
             >
-              What should we call you?
+              What should we call you?{' '}
+              <span className="text-xs font-normal text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                (optional)
+              </span>
             </label>
             <input
               id="onboarding-name"
@@ -729,12 +869,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           {/* Core Safety Distinction */}
           <div className="rounded-2xl bg-warning/10 border border-warning/30 p-5 space-y-3">
             <div className="flex items-center gap-2 text-warning font-semibold text-sm">
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>Important Food-Safety & Nutrition Boundaries</span>
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Important Food-Safety &amp; Nutrition Boundaries</span>
             </div>
             <ul className="space-y-2 text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   <strong>Visible condition is not food safety:</strong> An
                   ordinary photo cannot detect invisible bacteria, pathogens, or
@@ -743,7 +883,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   <strong>Estimated windows, never guarantees:</strong> Freshness
                   ranges and nutrient figures are estimates, not lab measurements
@@ -751,7 +891,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   <strong>Informational nutrition support only:</strong>{' '}
                   Medical condition checks are informational and never diagnose
@@ -761,24 +901,50 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             </ul>
           </div>
 
-          <label className="flex items-start gap-3 p-4 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/50 dark:border-dark-outline-variant/50 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={acknowledgedSafety}
-              onChange={(e) => {
-                setAcknowledgedSafety(e.target.checked);
-                setOnboardingError(null);
-              }}
-              className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary"
-            />
-            <span className="text-sm leading-relaxed">
-              I understand that NutriScan separates{' '}
-              <strong>visible condition</strong>,{' '}
-              <strong>estimated freshness</strong>, and{' '}
-              <strong>actual food safety</strong>, and that I remain responsible
-              for deciding whether food is safe to eat.
-            </span>
-          </label>
+          <div className="space-y-2.5">
+            <label className="flex items-start gap-3 p-4 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/50 dark:border-dark-outline-variant/50 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acknowledgedSafety}
+                onChange={(e) => {
+                  setAcknowledgedSafety(e.target.checked);
+                  setOnboardingError(null);
+                }}
+                className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+              />
+              <span className="text-sm leading-relaxed">
+                I understand that NutriScan separates{' '}
+                <strong>visible condition</strong>,{' '}
+                <strong>estimated freshness</strong>, and{' '}
+                <strong>actual food safety</strong>, and that I remain responsible
+                for deciding whether food is safe to eat.
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3 p-4 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/50 dark:border-dark-outline-variant/50 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onboardingAgeConfirmed}
+                onChange={(e) => {
+                  setOnboardingAgeConfirmed(e.target.checked);
+                  setOnboardingError(null);
+                }}
+                className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+              />
+              <span className="text-sm leading-relaxed">
+                I confirm I am <strong>16+ years old</strong> (or have parent/legal guardian
+                consent) and agree to the{' '}
+                <Link href="/legal/privacy" className="underline font-medium">
+                  Privacy Policy
+                </Link>{' '}
+                and{' '}
+                <Link href="/legal/terms" className="underline font-medium">
+                  Terms of Service
+                </Link>
+                .
+              </span>
+            </label>
+          </div>
 
           {onboardingError ? (
             <p
@@ -791,11 +957,13 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
           <button
             type="submit"
-            disabled={savingOnboarding || !acknowledgedSafety}
+            disabled={
+              savingOnboarding || !acknowledgedSafety || !onboardingAgeConfirmed
+            }
             className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
           >
             {savingOnboarding ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
             ) : null}
             <span>Enter NutriScan</span>
           </button>

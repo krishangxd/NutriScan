@@ -9,8 +9,8 @@
 
   --color-sage-accent: #52796F;
   --color-sage-tint: #E6F0EA;
-  --color-success: #2E6F40;
-  --color-warning: #8F5B00;
+  --color-success: #1E5C31;
+  --color-warning: #7A4D00;
 
   --color-light-primary: #012D1D;
   --color-light-on-primary: #FFFFFF;
@@ -62,6 +62,11 @@
   --color-dark-outline-variant: #414844;
 }
 
+.dark {
+  --color-success: #7BE098;
+  --color-warning: #F5BE4F;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -79,6 +84,27 @@
 
   img, svg, video, canvas {
     max-width: 100%;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--color-light-primary);
+    outline-offset: 2px;
+  }
+
+  .dark a:focus-visible,
+  .dark button:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible,
+  .dark textarea:focus-visible,
+  .dark summary:focus-visible,
+  .dark [tabindex]:focus-visible {
+    outline-color: var(--color-dark-primary);
   }
 }
 

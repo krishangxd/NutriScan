@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInAnonymously,
@@ -30,6 +31,7 @@ import {
   completeUserOnboarding,
   createManualFoodItem,
   defaultNutritionProfile,
+  deleteEntireUserFirestoreAccount,
   deleteFoodItemAndScans,
   deleteNutritionProfileDoc,
   deleteSavedRecipe,
@@ -208,6 +210,7 @@ interface NutriScanContextValue {
   ) => Promise<NutriNutritionProfile>;
   removeNutritionProfile: () => Promise<void>;
   clearAccountData: () => Promise<void>;
+  deleteAccountPermanently: () => Promise<{ authAccountDeleted: boolean }>;
 }
 
 const NutriScanContext = createContext<NutriScanContextValue | null>(null);
@@ -789,6 +792,32 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
     setNutritionProfile(defaultNutritionProfile(firebaseUser.uid));
   }, [firebaseUser]);
 
+  const deleteAccountPermanently = useCallback(async (): Promise<{
+    authAccountDeleted: boolean;
+  }> => {
+    if (!firebaseUser) throw new Error('Please sign in first.');
+    await deleteEntireUserFirestoreAccount(firebaseUser.uid);
+    await localPhotoStorage.clearAllPhotos();
+
+    let authAccountDeleted = false;
+    try {
+      await deleteUser(firebaseUser);
+      authAccountDeleted = true;
+    } catch {
+      // If Firebase requires recent login for Auth account removal, still sign out after wiping all Firestore data
+      await signOut(auth);
+    }
+
+    setAccount(null);
+    setPrivateInfo(null);
+    setFoodItems([]);
+    setRecipes([]);
+    setCookingSessions([]);
+    setNutritionDocExists(false);
+    setNutritionProfile(null);
+    return { authAccountDeleted };
+  }, [firebaseUser]);
+
   const value = useMemo<NutriScanContextValue>(
     () => ({
       firebaseUser,
@@ -829,6 +858,7 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       saveNutritionProfile,
       removeNutritionProfile,
       clearAccountData,
+      deleteAccountPermanently,
     }),
     [
       firebaseUser,
@@ -869,6 +899,7 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       saveNutritionProfile,
       removeNutritionProfile,
       clearAccountData,
+      deleteAccountPermanently,
     ]
   );
 

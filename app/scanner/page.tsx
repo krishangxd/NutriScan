@@ -535,6 +535,7 @@ function ScannerWorkflow() {
                     ref={videoRef}
                     playsInline
                     muted
+                    aria-label="Live camera preview for capturing a food photograph"
                     className="w-full h-full object-cover"
                   />
                   <div className="pointer-events-none absolute inset-6 border-2 border-white/60 rounded-2xl" />

@@ -18,11 +18,13 @@ import {
   ScanLine,
   Search,
   Send,
+  ShieldCheck,
   User,
   X,
 } from 'lucide-react';
 import { useNutriScan } from './NutriScanProvider';
 import {
+  BUSINESS_DETAILS,
   captureUtmParams,
   getCookieConsent,
   getStoredUtm,
@@ -85,6 +87,55 @@ const SITE_PAGES = [
     keywords: 'settings account theme dark mode passcode faq help',
     icon: User,
   },
+  {
+    href: '/legal/privacy',
+    title: 'Privacy Policy',
+    subtitle: 'Data minimization, age consent, and privacy rights',
+    keywords: 'privacy policy gdpr coppa kids consent data minimization',
+    icon: ShieldCheck,
+  },
+  {
+    href: '/legal/terms',
+    title: 'Terms of Service',
+    subtitle: 'Informational boundaries, acceptable use, and transparent pricing',
+    keywords: 'terms of service legal agreement pricing no hidden fees',
+    icon: ShieldCheck,
+  },
+  {
+    href: '/legal/cookies',
+    title: 'Cookie & Storage Policy',
+    subtitle: 'Manage browser storage preferences and inspect keys',
+    keywords: 'cookies storage banner preferences utm',
+    icon: Cookie,
+  },
+  {
+    href: '/legal/refund',
+    title: 'Refund & Pricing Policy',
+    subtitle: 'Free access, zero hidden fees, and 14-day refund commitment',
+    keywords: 'refund billing pricing policy free',
+    icon: ShieldCheck,
+  },
+  {
+    href: '/legal/compliance',
+    title: 'Business Details, SDK Audit & Licenses',
+    subtitle: 'Brainsmiths Digital details, SDK audit, and font/image licenses',
+    keywords: 'business details sdk audit licenses fonts images accessibility',
+    icon: ShieldCheck,
+  },
+  {
+    href: '/data-deletion',
+    title: 'Data Deletion Requests',
+    subtitle: 'Permanently delete your account and all stored NutriScan data',
+    keywords: 'delete data erase account gdpr right to erasure',
+    icon: ShieldCheck,
+  },
+  {
+    href: '/unsubscribe',
+    title: 'Email & Reminder Unsubscribe',
+    subtitle: 'One-step opt out from non-essential emails and nudges',
+    keywords: 'unsubscribe email preferences opt out reminders',
+    icon: Mail,
+  },
 ];
 
 function subscribeConsent(callback: () => void) {
@@ -130,6 +181,7 @@ export function SiteUtilities({
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactMessage, setContactMessage] = useState('');
+  const [contactConsent, setContactConsent] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
   const [contactSuccess, setContactSuccess] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -228,19 +280,24 @@ export function SiteUtilities({
       setContactError('Please write at least 10 characters describing your question or feedback.');
       return;
     }
+    if (!contactConsent) {
+      setContactError('Please check the consent box so we may reply to your message.');
+      return;
+    }
 
     const utmLine = utmInfo
       ? `Source: ${utmInfo.utm_source || 'direct'} / ${utmInfo.utm_campaign || 'general'}`
       : '';
     const subject = encodeURIComponent(`NutriScan Support from ${trimmedName}`);
     const body = encodeURIComponent(
-      `${trimmedMsg}\n\nFrom: ${trimmedName} (${trimmedEmail})\nPage: ${pathname}${utmLine ? `\n${utmLine}` : ''}`
+      `${trimmedMsg}\n\nFrom: ${trimmedName} (${trimmedEmail})\nPage: ${pathname}${utmLine ? `\n${utmLine}` : ''}\n\n---\nManage email preferences or unsubscribe: ${BUSINESS_DETAILS.unsubscribeUrl}?email=${encodeURIComponent(trimmedEmail)}`
     );
 
     setContactSuccess(
       `Message validated and ready. You can also send it directly via email to ${SITE_CONTACT_EMAIL}.`
     );
     setContactMessage('');
+    setContactConsent(false);
 
     // Open mail client without using window.open (iframe-safe anchor navigation)
     const link = document.createElement('a');
@@ -510,6 +567,27 @@ export function SiteUtilities({
                 />
               </div>
 
+              <label className="flex items-start gap-2.5 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={contactConsent}
+                  onChange={(e) => setContactConsent(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
+                />
+                <span>
+                  I consent to {BUSINESS_DETAILS.operatorName} using my name and email solely to
+                  reply to this support message per the{' '}
+                  <Link
+                    href="/legal/privacy"
+                    onClick={closeContactModal}
+                    className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
+                  >
+                    Privacy Policy
+                  </Link>
+                  .
+                </span>
+              </label>
+
               {contactError ? (
                 <p
                   role="alert"
@@ -569,7 +647,7 @@ export function SiteUtilities({
         </button>
       </div>
 
-      {/* Simple Cookie Consent Banner */}
+      {/* Transparent, Equal-Weight Cookie Consent Banner (Zero Dark Patterns) */}
       {consent === 'unset' ? (
         <aside
           aria-label="Cookie preferences"
@@ -578,25 +656,32 @@ export function SiteUtilities({
           }`}
         >
           <div className="flex items-start gap-2.5">
-            <Cookie className="w-4 h-4 mt-0.5 text-light-primary dark:text-dark-primary shrink-0" />
+            <Cookie className="w-4 h-4 mt-0.5 text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true" />
             <div className="space-y-3 min-w-0">
               <p className="text-xs leading-relaxed text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                NutriScan uses essential browser storage for sign-in and theme settings, plus optional campaign referral tracking (UTM).
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleConsent('all')}
-                  className="px-3 py-1.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold hover:opacity-95 transition cursor-pointer"
+                NutriScan uses strictly essential storage for sign-in and theme settings, plus
+                optional first-party referral (UTM) storage. Zero ad trackers.{' '}
+                <Link
+                  href="/legal/cookies"
+                  className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
                 >
-                  Accept all
-                </button>
+                  Cookie Policy
+                </Link>
+              </p>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => handleConsent('essential')}
-                  className="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-medium hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition cursor-pointer"
                 >
                   Essential only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConsent('all')}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition cursor-pointer"
+                >
+                  Accept all
                 </button>
               </div>
             </div>

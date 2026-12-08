@@ -1306,3 +1306,19 @@ export async function clearAllUserFirestoreData(uid: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, basePath);
   }
 }
+
+export async function deleteEntireUserFirestoreAccount(
+  uid: string
+): Promise<void> {
+  await clearAllUserFirestoreData(uid);
+  const basePath = `users/${uid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'users', uid, 'private', 'account'));
+    batch.delete(doc(db, 'users', uid));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, basePath);
+  }
+}
+

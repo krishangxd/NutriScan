@@ -11,26 +11,15 @@
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@google/genai": "^3.7.0",
-    "@hookform/resolvers": "^5.2.1",
-    "@types/pg": "^8.23.1",
     "autoprefixer": "^10.4.21",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dotenv": "^18.0.10",
-    "drizzle-kit": "^0.31.11",
-    "drizzle-orm": "^0.45.4",
     "firebase": "^13.4.0",
-    "firebase-admin": "^14.5.1",
     "lucide-react": "^0.553.0",
-    "motion": "^12.23.24",
     "next": "^15.4.9",
-    "pg": "^8.23.1",
     "postcss": "^8.5.6",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
-    "tailwind-merge": "^3.3.1",
-    "zod": "^4.6.7"
+    "tailwind-merge": "^3.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.1.11",
