@@ -192,6 +192,12 @@ function mapScanAssessment(
       : [],
     storageRecommendation: String(data.storageRecommendation || ''),
     caloriesNote: String(data.caloriesNote || ''),
+    keyNutrients: Array.isArray(data.keyNutrients)
+      ? data.keyNutrients.map(String)
+      : [],
+    medicalGuidance: Array.isArray(data.medicalGuidance)
+      ? data.medicalGuidance.map(String)
+      : [],
     contextPurchaseDate: String(data.contextPurchaseDate || ''),
     contextOpeningDate: String(data.contextOpeningDate || ''),
     contextStorageConditions: String(data.contextStorageConditions || ''),
@@ -280,6 +286,9 @@ function mapNutritionProfile(
     dietaryPreferences: Array.isArray(data.dietaryPreferences)
       ? data.dietaryPreferences.map(String)
       : [],
+    medicalConditions: Array.isArray(data.medicalConditions)
+      ? data.medicalConditions.map(String)
+      : [],
     customRestrictions: Array.isArray(data.customRestrictions)
       ? data.customRestrictions.map(String)
       : [],
@@ -299,6 +308,7 @@ export function defaultNutritionProfile(uid: string): NutriNutritionProfile {
     allergies: [],
     intolerances: [],
     dietaryPreferences: [],
+    medicalConditions: [],
     customRestrictions: [],
     healthcareGuidanceNote: '',
     proteinTargetGrams: 75,
@@ -627,6 +637,8 @@ export async function saveScannedFoodAndAssessment(
     cannotDetermine: string[];
     storageRecommendation: string;
     caloriesNote: string;
+    keyNutrients?: string[];
+    medicalGuidance?: string[];
     modelVersion: string;
   }
 ): Promise<{ foodItem: NutriFoodItem; scan: NutriScanAssessment }> {
@@ -684,6 +696,8 @@ export async function saveScannedFoodAndAssessment(
       'Store cleanly at appropriate temperature and check aroma before use.'
     ),
     caloriesNote: clampString(input.caloriesNote, 160, ''),
+    keyNutrients: clampStringList(input.keyNutrients ?? [], 16, 120),
+    medicalGuidance: clampStringList(input.medicalGuidance ?? [], 10, 240),
     contextPurchaseDate: cleanPurchase,
     contextOpeningDate: cleanOpening,
     contextStorageConditions: cleanConditions,
@@ -1205,6 +1219,7 @@ export async function saveNutritionProfileDoc(
     allergies: clampStringList(input.allergies, 25, 60),
     intolerances: clampStringList(input.intolerances, 25, 60),
     dietaryPreferences: clampStringList(input.dietaryPreferences, 15, 60),
+    medicalConditions: clampStringList(input.medicalConditions, 20, 60),
     customRestrictions: clampStringList(input.customRestrictions, 20, 80),
     healthcareGuidanceNote: clampString(input.healthcareGuidanceNote, 500, ''),
     proteinTargetGrams: clampInt(input.proteinTargetGrams, 10, 400, 75),

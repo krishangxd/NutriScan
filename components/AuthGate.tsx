@@ -1,37 +1,97 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   CheckCircle2,
   ChefHat,
+  Eye,
+  EyeOff,
   HeartPulse,
   Leaf,
   Loader2,
+  Mail,
+  Moon,
   Package,
+  Phone,
   ScanLine,
   ShieldAlert,
   ShieldCheck,
+  Sun,
+  UserRound,
 } from 'lucide-react';
 import { useNutriScan } from './NutriScanProvider';
+import { SiteUtilities } from './SiteUtilities';
+import {
+  SITE_CONTACT_EMAIL,
+  SITE_CONTACT_PHONE_DISPLAY,
+  SITE_CONTACT_PHONE_HREF,
+  SITE_LAST_UPDATED,
+} from '@/src/lib/utm';
+
+const KNOWN_APP_ROUTES = new Set([
+  '/',
+  '/scanner',
+  '/analysis',
+  '/my-food',
+  '/kitchen',
+  '/recipe',
+  '/nutrition',
+  '/profile',
+]);
+
+function isKnownRoute(pathname: string): boolean {
+  if (KNOWN_APP_ROUTES.has(pathname)) return true;
+  if (pathname.startsWith('/my-food/')) return true;
+  return false;
+}
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname() || '/';
   const {
     firebaseUser,
     authLoading,
     dataLoading,
     authError,
     account,
+    theme,
+    toggleTheme,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    signInAsGuest,
+    clearAuthError,
     refreshWorkspace,
     completeOnboarding,
     signOutUser,
   } = useNutriScan();
 
-  const [signingIn, setSigningIn] = useState(false);
+  // Multi-method auth state
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'reset'>(
+    'signin'
+  );
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authFullName, setAuthFullName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localAuthError, setLocalAuthError] = useState<string | null>(null);
+  const [authSuccess, setAuthSuccess] = useState<string | null>(null);
+  const [submittingMethod, setSubmittingMethod] = useState<
+    'email' | 'google' | 'guest' | null
+  >(null);
+
+  // Onboarding state
   const [displayName, setDisplayName] = useState('');
   const [acknowledgedSafety, setAcknowledgedSafety] = useState(false);
   const [savingOnboarding, setSavingOnboarding] = useState(false);
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
+
+  // Allow custom 404 page to render directly for unknown paths
+  if (!isKnownRoute(pathname)) {
+    return <>{children}</>;
+  }
 
   if (authLoading || (firebaseUser && dataLoading && !account)) {
     return (
@@ -49,149 +109,506 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   // Unauthenticated state
   if (!firebaseUser) {
-    const handleSignIn = async () => {
-      setSigningIn(true);
+    const switchMode = (next: 'signin' | 'signup' | 'reset') => {
+      setAuthMode(next);
+      setLocalAuthError(null);
+      setAuthSuccess(null);
+      clearAuthError();
+    };
+
+    const handleEmailSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setLocalAuthError(null);
+      setAuthSuccess(null);
+      clearAuthError();
+
+      const email = authEmail.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setLocalAuthError('Please enter a valid email address.');
+        return;
+      }
+
+      if (authMode === 'reset') {
+        setSubmittingMethod('email');
+        try {
+          const ok = await sendPasswordReset(email);
+          if (ok) {
+            setAuthSuccess(
+              `Password reset instructions have been sent to ${email}. Check your inbox and spam folder.`
+            );
+          }
+        } finally {
+          setSubmittingMethod(null);
+        }
+        return;
+      }
+
+      if (authPassword.length < 6) {
+        setLocalAuthError('Password must be at least 6 characters.');
+        return;
+      }
+
+      if (authMode === 'signup' && authFullName.trim().length < 2) {
+        setLocalAuthError('Please enter your name (at least 2 characters).');
+        return;
+      }
+
+      setSubmittingMethod('email');
       try {
-        await signInWithGoogle();
+        if (authMode === 'signup') {
+          const ok = await signUpWithEmail(email, authPassword, authFullName);
+          if (ok && authFullName.trim()) {
+            setDisplayName(authFullName.trim());
+          }
+        } else {
+          await signInWithEmail(email, authPassword);
+        }
       } finally {
-        setSigningIn(false);
+        setSubmittingMethod(null);
       }
     };
 
+    const handleGoogleSignIn = async () => {
+      setLocalAuthError(null);
+      setAuthSuccess(null);
+      setSubmittingMethod('google');
+      try {
+        await signInWithGoogle();
+      } finally {
+        setSubmittingMethod(null);
+      }
+    };
+
+    const handleGuestSignIn = async () => {
+      setLocalAuthError(null);
+      setAuthSuccess(null);
+      setSubmittingMethod('guest');
+      try {
+        await signInAsGuest();
+      } finally {
+        setSubmittingMethod(null);
+      }
+    };
+
+    const combinedError = localAuthError || authError;
+
     return (
-      <div className="min-h-screen bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface flex flex-col justify-center px-5 py-10">
-        <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          {/* Brand Editorial Column */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2.5">
-              <span className="w-10 h-10 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shadow-sm">
-                <Leaf className="w-5 h-5" />
+      <div className="min-h-screen bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface flex flex-col overflow-x-clip">
+        <a
+          href="#signin-main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-light-primary focus:text-light-on-primary focus:text-sm focus:font-semibold"
+        >
+          Skip to main content
+        </a>
+
+        <header className="sticky top-0 z-40 h-16 bg-light-surface/92 dark:bg-dark-surface/92 backdrop-blur-md border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+          <div className="max-w-5xl mx-auto h-full px-5 flex items-center justify-between gap-4">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2.5 hover:opacity-85 transition-opacity"
+            >
+              <span className="w-8 h-8 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
+                <Leaf className="w-4 h-4" />
               </span>
-              <span className="font-headline font-bold text-2xl tracking-tight text-light-primary dark:text-dark-primary">
+              <span className="font-headline font-bold text-lg tracking-tight text-light-primary dark:text-dark-primary">
                 NutriScan
               </span>
-            </div>
+            </Link>
 
-            <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-light-secondary dark:text-dark-secondary">
-                Your food. Your health. Your intelligence.
-              </p>
-              <h1 className="font-headline text-4xl sm:text-5xl font-bold tracking-tight leading-[1.08]">
-                Understand your food, waste less, and cook smarter.
-              </h1>
-              <p className="text-base sm:text-lg text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-xl leading-relaxed">
-                NutriScan connects visual food inspection, personal inventory
-                tracking, waste-aware Smart Kitchen recipes, and optional
-                dietary guidance in one calm, private workspace.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
-              <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <ScanLine className="w-4 h-4 text-light-primary dark:text-dark-primary" />
-                  <span className="font-semibold text-sm">Food Intelligence</span>
-                </div>
-                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                  Transparent visual checks with confidence scores and clear
-                  safety boundaries.
-                </p>
-              </div>
-              <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <Package className="w-4 h-4 text-light-primary dark:text-dark-primary" />
-                  <span className="font-semibold text-sm">My Food</span>
-                </div>
-                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                  Track your real pantry, storage dates, and freshness scans over
-                  time.
-                </p>
-              </div>
-              <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <ChefHat className="w-4 h-4 text-light-primary dark:text-dark-primary" />
-                  <span className="font-semibold text-sm">Smart Kitchen</span>
-                </div>
-                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                  Independent Health and Taste priority sliders tailored to what
-                  you own.
-                </p>
-              </div>
-              <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary" />
-                  <span className="font-semibold text-sm">
-                    Personal Nutrition
-                  </span>
-                </div>
-                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                  Optional allergen exclusions, cross-contact alerts, and macro
-                  estimates.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Sign-In Card */}
-          <div className="lg:col-span-5">
-            <div className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-7 sm:p-8 shadow-sm space-y-6">
-              <div>
-                <h2 className="font-headline text-2xl font-bold">
-                  Sign in to NutriScan
-                </h2>
-                <p className="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1.5">
-                  Your inventory, scan history, saved recipes, and optional
-                  nutrition profile stay private to your account.
-                </p>
-              </div>
-
-              {authError ? (
-                <div className="p-3.5 rounded-xl bg-light-error-container/70 dark:bg-dark-error-container/70 text-light-on-error-container dark:text-dark-on-error-container text-sm flex items-start gap-2.5">
-                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{authError}</span>
-                </div>
-              ) : null}
-
+            <div className="flex items-center gap-2">
+              <a
+                href={`mailto:${SITE_CONTACT_EMAIL}`}
+                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface px-2.5 py-1.5 rounded-lg"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Support</span>
+              </a>
               <button
                 type="button"
-                onClick={handleSignIn}
-                disabled={signingIn}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm flex items-center justify-center gap-3 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+                onClick={() => void toggleTheme()}
+                aria-label={
+                  theme === 'dark'
+                    ? 'Switch to light mode'
+                    : 'Switch to dark mode'
+                }
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
               >
-                {signingIn ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4" />
                 ) : (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.48-1.74 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.44l2.53-2.44C16.78 4.18 14.68 3.25 12.17 3.25c-4.96 0-8.98 4.02-8.98 8.98s4.02 8.98 8.98 8.98c5.18 0 8.62-3.64 8.62-8.77 0-.59-.06-1.04-.14-1.34z"
-                    />
-                  </svg>
+                  <Moon className="w-4 h-4" />
                 )}
-                <span>
-                  {signingIn ? 'Connecting...' : 'Continue with Google'}
-                </span>
               </button>
+            </div>
+          </div>
+        </header>
 
-              <div className="pt-4 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 space-y-2.5 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" />
-                  <span>
-                    Personal nutrition details are completely optional and never
-                    used for advertising.
-                  </span>
+        <main
+          id="signin-main"
+          className="flex-1 flex items-center justify-center px-5 py-10"
+        >
+          <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            {/* Brand Editorial Column */}
+            <div className="lg:col-span-7 space-y-6 min-w-0">
+              <div className="space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-light-secondary dark:text-dark-secondary">
+                  Food freshness, nutrients & medical suitability
+                </p>
+                <h1 className="font-headline text-4xl sm:text-5xl font-bold tracking-tight leading-[1.08]">
+                  Know what is in your food and whether it fits your health.
+                </h1>
+                <p className="text-base sm:text-lg text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-xl leading-relaxed">
+                  Scan a food photo in seconds to view approximate nutrients,
+                  freshness estimates, medical condition suitability, and
+                  recipes strictly matched to your dietary needs.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
+                <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <ScanLine className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                    <span className="font-semibold text-sm">
+                      Fast Food & Nutrient Scan
+                    </span>
+                  </div>
+                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                    Approximate calories, protein, carbs, fiber, key vitamins,
+                    and freshness cues in a single pass.
+                  </p>
                 </div>
-                <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" />
-                  <span>
-                    Visual food assessments never substitute for safe food
-                    handling or medical advice.
+                <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                    <span className="font-semibold text-sm">
+                      Medical Condition Checks
+                    </span>
+                  </div>
+                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                    Clear informational guidance for diabetes, hypertension,
+                    celiac, GERD, gout, PCOS, and more.
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <ChefHat className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                    <span className="font-semibold text-sm">
+                      Strict Smart Kitchen
+                    </span>
+                  </div>
+                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                    Recipes filtered strictly by your pantry, dietary style,
+                    allergens, and medical conditions.
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <Package className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                    <span className="font-semibold text-sm">My Food Pantry</span>
+                  </div>
+                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                    Track real household ingredients, storage dates, and scan
+                    history across sessions.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Sign-In / Sign-Up Card */}
+            <div className="lg:col-span-5 min-w-0">
+              <div className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-6 sm:p-7 shadow-sm space-y-5">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-headline text-2xl font-bold">
+                      {authMode === 'signup'
+                        ? 'Create account'
+                        : authMode === 'reset'
+                          ? 'Reset password'
+                          : 'Sign in'}
+                    </h2>
+                    {authMode !== 'reset' ? (
+                      <div
+                        role="tablist"
+                        aria-label="Authentication mode"
+                        className="inline-flex p-0.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={authMode === 'signin'}
+                          onClick={() => switchMode('signin')}
+                          className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
+                            authMode === 'signin'
+                              ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                        >
+                          Sign In
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={authMode === 'signup'}
+                          onClick={() => switchMode('signup')}
+                          className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer ${
+                            authMode === 'signup'
+                              ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                        >
+                          Sign Up
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => switchMode('signin')}
+                        className="text-xs font-semibold text-light-primary dark:text-dark-primary hover:underline cursor-pointer"
+                      >
+                        Back to sign in
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {authMode === 'signup'
+                      ? 'Use your email to create a private NutriScan account.'
+                      : authMode === 'reset'
+                        ? 'Enter your account email and we will send a reset link.'
+                        : 'Sign in with email, Google, or try NutriScan as a guest.'}
+                  </p>
+                </div>
+
+                {combinedError ? (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-light-error-container/70 dark:bg-dark-error-container/70 text-light-on-error-container dark:text-dark-on-error-container text-xs flex items-start gap-2"
+                  >
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{combinedError}</span>
+                  </div>
+                ) : null}
+
+                {authSuccess ? (
+                  <div
+                    role="status"
+                    className="p-3 rounded-xl bg-success/12 border border-success/30 text-success text-xs flex items-start gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{authSuccess}</span>
+                  </div>
+                ) : null}
+
+                {/* Email & Password Form */}
+                <form
+                  onSubmit={handleEmailSubmit}
+                  className="space-y-3"
+                  noValidate
+                >
+                  {authMode === 'signup' ? (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="auth-fullname"
+                        className="block text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                      >
+                        Full Name
+                      </label>
+                      <input
+                        id="auth-fullname"
+                        type="text"
+                        autoComplete="name"
+                        value={authFullName}
+                        onChange={(e) => setAuthFullName(e.target.value)}
+                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
+                      />
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-email"
+                      className="block text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                    >
+                      Email Address
+                    </label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
+                    />
+                  </div>
+
+                  {authMode !== 'reset' ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label
+                          htmlFor="auth-password"
+                          className="block text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                        >
+                          Password
+                        </label>
+                        {authMode === 'signin' ? (
+                          <button
+                            type="button"
+                            onClick={() => switchMode('reset')}
+                            className="text-[11px] font-medium text-light-primary dark:text-dark-primary hover:underline cursor-pointer"
+                          >
+                            Forgot password?
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={
+                            authMode === 'signup'
+                              ? 'new-password'
+                              : 'current-password'
+                          }
+                          required
+                          value={authPassword}
+                          onChange={(e) => setAuthPassword(e.target.value)}
+                          className="w-full min-h-[42px] pl-3.5 pr-10 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={
+                            showPassword ? 'Hide password' : 'Show password'
+                          }
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="submit"
+                    disabled={submittingMethod !== null}
+                    className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {submittingMethod === 'email' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : null}
+                    <span>
+                      {authMode === 'signup'
+                        ? 'Create Account with Email'
+                        : authMode === 'reset'
+                          ? 'Send Reset Link'
+                          : 'Sign In with Email'}
+                    </span>
+                  </button>
+                </form>
+
+                {/* Divider */}
+                <div className="relative flex items-center">
+                  <div className="flex-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
+                  <span className="px-3 text-[11px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    or continue with
                   </span>
+                  <div className="flex-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
+                </div>
+
+                {/* Google & Guest Sign-In Options */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={submittingMethod !== null}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-semibold text-xs flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {submittingMethod === 'google' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <svg
+                        className="w-4 h-4 shrink-0"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          fill="currentColor"
+                          d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.48-1.74 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.44l2.53-2.44C16.78 4.18 14.68 3.25 12.17 3.25c-4.96 0-8.98 4.02-8.98 8.98s4.02 8.98 8.98 8.98c5.18 0 8.62-3.64 8.62-8.77 0-.59-.06-1.04-.14-1.34z"
+                        />
+                      </svg>
+                    )}
+                    <span>Google</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGuestSignIn}
+                    disabled={submittingMethod !== null}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-semibold text-xs flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {submittingMethod === 'guest' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <UserRound className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>Continue as Guest</span>
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 space-y-2 text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  <div className="flex items-start gap-2">
+                    <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0 mt-0.5" />
+                    <span>
+                      Personal nutrition and medical preferences stay private to
+                      your account and are never used for advertising.
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </main>
+
+        <footer className="border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 py-6 px-5">
+          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <a
+                href={`mailto:${SITE_CONTACT_EMAIL}`}
+                className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>{SITE_CONTACT_EMAIL}</span>
+              </a>
+              <a
+                href={SITE_CONTACT_PHONE_HREF}
+                className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
+              </a>
+              <a
+                href="/sitemap.xml"
+                className="hover:underline underline-offset-4"
+              >
+                Sitemap
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>Last updated: {SITE_LAST_UPDATED}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                © {new Date().getFullYear()} NutriScan ·
+                nutriscan.brainsmiths.in
+              </span>
+            </div>
+          </div>
+        </footer>
+
+        <SiteUtilities authenticated={false} />
       </div>
     );
   }
@@ -235,7 +652,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   // First-time Onboarding Gate
   if (!account.onboardingCompleted) {
     const defaultName =
-      displayName || account.displayName || firebaseUser.displayName || '';
+      displayName ||
+      account.displayName ||
+      firebaseUser.displayName ||
+      (firebaseUser.isAnonymous ? 'Guest' : '');
 
     const handleFinishOnboarding = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -301,7 +721,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder={account.displayName || 'Your first name'}
+              placeholder={defaultName || 'Your first name'}
               className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
             />
           </div>
@@ -326,17 +746,16 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" />
                 <span>
                   <strong>Estimated windows, never guarantees:</strong> Freshness
-                  ranges are food-specific estimates, not guaranteed expiry
-                  dates.
+                  ranges and nutrient figures are estimates, not lab measurements
+                  or guaranteed expiry dates.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-warning shrink-0 mt-0.5" />
                 <span>
                   <strong>Informational nutrition support only:</strong>{' '}
-                  NutriScan never diagnoses conditions, prescribes medical
-                  diets, or replaces healthcare advice. Personal Nutrition is
-                  100% optional.
+                  Medical condition checks are informational and never diagnose
+                  conditions or replace healthcare advice.
                 </span>
               </li>
             </ul>
@@ -362,7 +781,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           </label>
 
           {onboardingError ? (
-            <p className="text-sm text-light-error dark:text-dark-error">
+            <p
+              role="alert"
+              className="text-sm text-light-error dark:text-dark-error"
+            >
               {onboardingError}
             </p>
           ) : null}

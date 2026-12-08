@@ -1,4 +1,4 @@
-import { Type } from '@google/genai';
+import { Type, ThinkingLevel } from '@google/genai';
 import { generateContentWithRetry, NUTRISCAN_AI_MODEL } from './gemini-client';
 import {
   dietaryCompatibilityService,
@@ -111,31 +111,33 @@ export class GeminiRecipeIntelligenceService
 
     const dietaryText = input.profile.enabled
       ? [
+          input.profile.medicalConditions && input.profile.medicalConditions.length > 0
+            ? `STRICT MEDICAL CONDITIONS TO HONOR (ONLY suggest recipes safe & tailored for these): ${input.profile.medicalConditions.join(', ')}.`
+            : '',
           input.profile.allergies.length > 0
             ? `STRICTLY EXCLUDE ALLERGENS: ${input.profile.allergies.join(', ')}.`
             : '',
           input.profile.intolerances.length > 0
-            ? `Avoid intolerances: ${input.profile.intolerances.join(', ')}.`
+            ? `STRICTLY EXCLUDE INTOLERANCES: ${input.profile.intolerances.join(', ')}.`
             : '',
           input.profile.dietaryPreferences.length > 0
-            ? `Dietary preferences: ${input.profile.dietaryPreferences.join(', ')}.`
+            ? `STRICT DIETARY PREFERENCES (ONLY suggest matching recipes): ${input.profile.dietaryPreferences.join(', ')}.`
             : '',
           input.profile.customRestrictions.length > 0
-            ? `User restrictions: ${input.profile.customRestrictions.join(', ')}.`
+            ? `STRICT RESTRICTIONS: ${input.profile.customRestrictions.join(', ')}.`
             : '',
           input.profile.healthcareGuidanceNote
-            ? `User-entered healthcare guidance note (honor carefully without diagnosing or prescribing): ${input.profile.healthcareGuidanceNote}`
+            ? `User-entered healthcare guidance note (honor strictly without diagnosing): ${input.profile.healthcareGuidanceNote}`
             : '',
         ]
           .filter(Boolean)
           .join('\n')
       : 'No dietary profile restrictions active.';
 
-    const prompt = `Generate ${targetCount} structured, practical home recipes tailored to two independent priorities:
-- Health Priority: ${input.healthPriority}/100 (nutritional balance, whole ingredients, fiber, lean protein)
-- Taste Priority: ${input.tastePriority}/100 (aromatics, seasoning depth, satisfying textures, culinary appeal)
-Do NOT treat health and taste as opposites; if both are high, craft recipes that score high on both.
-${input.cookWithWhatIHave ? 'COOK WITH WHAT I HAVE MODE: Rely almost exclusively on the available inventory items below plus basic salt/pepper/oil/water.' : 'You may include 1-3 complementary pantry ingredients if needed, clearly marking them availableInInventory: false.'}
+    const prompt = `Generate ${targetCount} structured, practical home recipes tailored to:
+- Health Priority: ${input.healthPriority}/100
+- Taste Priority: ${input.tastePriority}/100
+${input.cookWithWhatIHave ? 'COOK WITH WHAT I HAVE MODE: Rely almost exclusively on the suitable inventory items below plus basic salt/pepper/oil/water.' : 'You may include 1-3 complementary pantry ingredients if needed, clearly marking them availableInInventory: false.'}
 
 Suitable Inventory Items:
 ${inventoryText}
@@ -144,14 +146,15 @@ ${attentionText}
 
 ${dietaryText}
 
-SAFETY RULES:
-- Never claim medical benefits, diagnose conditions, or prescribe medical diets.
-- Provide realistic per-serving nutritional estimates with an explicit uncertaintyNote.`;
+RULES:
+- ONLY generate recipes 100% compliant with the user's medical conditions, allergies, intolerances, and dietary preferences.
+- Keep instructions concise (4-6 clear steps) and realistic per-serving nutrition estimates (including sodiumMg).`;
 
     const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
       contents: prompt,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -333,10 +336,19 @@ SAFETY RULES:
       .filter((i) => i.latestSuitability === 'suitable_for_use')
       .map((i) => i.name);
 
-    const exclusionLine =
-      input.profile.enabled && input.profile.allergies.length > 0
-        ? `STRICTLY EXCLUDE ALLERGENS: ${input.profile.allergies.join(', ')}.`
-        : '';
+    const exclusionParts = [];
+    if (input.profile.enabled) {
+      if (input.profile.allergies.length > 0) {
+        exclusionParts.push(`STRICTLY EXCLUDE ALLERGENS: ${input.profile.allergies.join(', ')}.`);
+      }
+      if (input.profile.medicalConditions && input.profile.medicalConditions.length > 0) {
+        exclusionParts.push(`HONOR MEDICAL CONDITIONS: ${input.profile.medicalConditions.join(', ')}.`);
+      }
+      if (input.profile.dietaryPreferences.length > 0) {
+        exclusionParts.push(`HONOR PREFERENCES: ${input.profile.dietaryPreferences.join(', ')}.`);
+      }
+    }
+    const exclusionLine = exclusionParts.join(' ');
 
     const response = await generateContentWithRetry({
       model: NUTRISCAN_AI_MODEL,
@@ -345,6 +357,7 @@ Available suitable items in user inventory: ${suitableNames.length > 0 ? suitabl
 ${exclusionLine}
 Provide exact substitution ratio and a concise nutritional property note (never make medical claims).`,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -441,6 +454,7 @@ export class GeminiNutritionalAnalysisService
       model: NUTRISCAN_AI_MODEL,
       contents: `Estimate per-serving nutrition for "${input.title}" (${input.servings} servings) with ingredients:\n${list}\nNever make medical or diagnostic claims. Explain 2-3 factual nutritional properties and state an uncertainty note.`,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

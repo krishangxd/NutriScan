@@ -65,9 +65,33 @@ export interface CompatibilityWarning {
     | 'intolerance'
     | 'preference'
     | 'cross_contact'
-    | 'restriction';
+    | 'restriction'
+    | 'medical_condition';
   label: string;
   detail: string;
+}
+
+export type MedicalVerdict =
+  | 'Generally compatible'
+  | 'Eat with caution'
+  | 'Generally avoid';
+
+export interface MedicalConditionGuidance {
+  condition: string;
+  verdict: MedicalVerdict;
+  reason: string;
+}
+
+export interface FoodNutrientEstimate {
+  servingBasis: string;
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+  sugarGrams: number;
+  sodiumMg: number;
+  vitaminsAndMinerals: string[];
 }
 
 // 1. User Account Document (/users/{userId})
@@ -136,6 +160,8 @@ export interface NutriScanAssessment {
   cannotDetermine: string[];
   storageRecommendation: string;
   caloriesNote: string;
+  keyNutrients: string[];
+  medicalGuidance: string[];
   contextPurchaseDate: string;
   contextOpeningDate: string;
   contextStorageConditions: string;
@@ -191,6 +217,7 @@ export interface NutriNutritionProfile {
   allergies: string[];
   intolerances: string[];
   dietaryPreferences: string[];
+  medicalConditions: string[];
   customRestrictions: string[];
   healthcareGuidanceNote: string;
   proteinTargetGrams: number;
@@ -229,6 +256,9 @@ export interface AnalyzeFoodResponse {
   cannotDetermine: string[];
   storageRecommendation: string;
   caloriesNote: string;
+  nutrients?: FoodNutrientEstimate;
+  keyNutrients: string[];
+  medicalGuidance: MedicalConditionGuidance[];
   modelVersion: string;
 }
 
@@ -262,6 +292,61 @@ export const STORAGE_LOCATIONS = [
   'Countertop',
   'Cool Dark Shelf',
 ] as const;
+
+export const MEDICAL_CONDITION_PRESETS = [
+  'Type 2 Diabetes',
+  'Hypertension (High BP)',
+  'High Cholesterol',
+  'Heart Disease',
+  'Kidney Disease (CKD)',
+  'Celiac Disease',
+  'Gout / High Uric Acid',
+  'GERD / Acid Reflux',
+  'IBS / Low FODMAP',
+  'PCOS / Insulin Resistance',
+  'Hypothyroidism',
+  'Pregnancy Nutrition',
+] as const;
+
+export function serializeMedicalGuidance(
+  items: MedicalConditionGuidance[]
+): string[] {
+  return items
+    .slice(0, 10)
+    .map(
+      (g) =>
+        `${g.condition.replace(/\|/g, '/').trim()} | ${g.verdict} | ${g.reason.replace(/\|/g, '/').trim()}`
+    );
+}
+
+export function parseMedicalGuidance(
+  lines: string[]
+): MedicalConditionGuidance[] {
+  return lines
+    .map((line) => {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length < 3) {
+        return {
+          condition: 'General Health',
+          verdict: 'Eat with caution' as MedicalVerdict,
+          reason: line.trim(),
+        };
+      }
+      const rawVerdict = parts[1];
+      const verdict: MedicalVerdict =
+        rawVerdict === 'Generally compatible' ||
+        rawVerdict === 'Eat with caution' ||
+        rawVerdict === 'Generally avoid'
+          ? rawVerdict
+          : 'Eat with caution';
+      return {
+        condition: parts[0] || 'Health Condition',
+        verdict,
+        reason: parts.slice(2).join(' — '),
+      };
+    })
+    .filter((item) => item.reason.length > 0);
+}
 
 export function normalizeCategory(input: string): FoodCategory {
   const lower = String(input || '')

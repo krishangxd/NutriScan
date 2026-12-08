@@ -3,9 +3,14 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Eye,
+  EyeOff,
+  HeartPulse,
   Loader2,
+  Lock,
   Plus,
   Save,
   ShieldAlert,
@@ -13,8 +18,18 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useNutriScan } from '@/components/NutriScanProvider';
-import type { NutriNutritionProfile } from '@/src/lib/types';
+import {
+  hasPrivacyPasscode,
+  isNutritionUnlocked,
+  lockNutritionSession,
+  verifyPrivacyPasscode,
+} from '@/src/lib/privacy-passcode';
+import {
+  MEDICAL_CONDITION_PRESETS,
+  type NutriNutritionProfile,
+} from '@/src/lib/types';
 
 const COMMON_ALLERGENS = [
   'Peanuts',
@@ -54,6 +69,114 @@ export default function PersonalNutritionPage() {
     removeNutritionProfile,
   } = useNutriScan();
 
+  const [unlocked, setUnlocked] = useState<boolean>(() => isNutritionUnlocked());
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+
+  const hasPasscode = hasPrivacyPasscode();
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passcodeInput.trim()) {
+      setUnlockError('Enter your privacy passcode to continue.');
+      return;
+    }
+    setVerifying(true);
+    setUnlockError(null);
+    try {
+      const ok = await verifyPrivacyPasscode(passcodeInput);
+      if (!ok) {
+        setUnlockError('Incorrect passcode. Please try again.');
+        return;
+      }
+      setPasscodeInput('');
+      setUnlocked(true);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  if (hasPasscode && !unlocked) {
+    return (
+      <AppShell>
+        <div className="max-w-md mx-auto py-12">
+          <form
+            onSubmit={handleUnlock}
+            className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-6 sm:p-7 space-y-5"
+          >
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </span>
+              <div>
+                <h1 className="font-headline text-xl font-bold">
+                  Nutrition Profile Locked
+                </h1>
+                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Enter your local privacy passcode to view or edit medical conditions.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="unlock-passcode"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Privacy Passcode
+              </label>
+              <div className="relative">
+                <input
+                  id="unlock-passcode"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={passcodeInput}
+                  onChange={(e) => {
+                    setPasscodeInput(e.target.value);
+                    setUnlockError(null);
+                  }}
+                  autoComplete="current-password"
+                  className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((prev) => !prev)}
+                  aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high cursor-pointer"
+                >
+                  {showPasscode ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {unlockError ? (
+              <p
+                role="alert"
+                className="p-3 rounded-xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-xs"
+              >
+                {unlockError}
+              </p>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={verifying}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+            >
+              {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              <span>Unlock Nutrition Profile</span>
+            </button>
+          </form>
+        </div>
+      </AppShell>
+    );
+  }
+
   const profileKey = `${nutritionDocExists ? 'saved' : 'default'}-${nutritionProfile?.updatedAt || 'init'}`;
 
   return (
@@ -61,6 +184,11 @@ export default function PersonalNutritionPage() {
       key={profileKey}
       initialProfile={nutritionProfile}
       nutritionDocExists={nutritionDocExists}
+      hasPasscode={hasPasscode}
+      onLockNow={() => {
+        lockNutritionSession();
+        setUnlocked(false);
+      }}
       saveNutritionProfile={saveNutritionProfile}
       removeNutritionProfile={removeNutritionProfile}
     />
@@ -70,17 +198,21 @@ export default function PersonalNutritionPage() {
 function PersonalNutritionForm({
   initialProfile,
   nutritionDocExists,
+  hasPasscode,
+  onLockNow,
   saveNutritionProfile,
   removeNutritionProfile,
 }: {
   initialProfile: NutriNutritionProfile | null;
   nutritionDocExists: boolean;
+  hasPasscode: boolean;
+  onLockNow: () => void;
   saveNutritionProfile: (
     input: Omit<NutriNutritionProfile, 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => Promise<NutriNutritionProfile>;
   removeNutritionProfile: () => Promise<void>;
 }) {
-  const [enabled, setEnabled] = useState(initialProfile?.enabled ?? false);
+  const [enabled, setEnabled] = useState(initialProfile?.enabled ?? true);
   const [allergies, setAllergies] = useState<string[]>(
     initialProfile?.allergies ?? []
   );
@@ -89,6 +221,9 @@ function PersonalNutritionForm({
   );
   const [dietaryPreferences, setDietaryPreferences] = useState<string[]>(
     initialProfile?.dietaryPreferences ?? []
+  );
+  const [medicalConditions, setMedicalConditions] = useState<string[]>(
+    initialProfile?.medicalConditions ?? []
   );
   const [customRestrictions, setCustomRestrictions] = useState<string[]>(
     initialProfile?.customRestrictions ?? []
@@ -105,11 +240,14 @@ function PersonalNutritionForm({
 
   const [allergyInput, setAllergyInput] = useState('');
   const [intoleranceInput, setIntoleranceInput] = useState('');
+  const [conditionInput, setConditionInput] = useState('');
   const [restrictionInput, setRestrictionInput] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const toggleInList = (
     list: string[],
@@ -125,10 +263,16 @@ function PersonalNutritionForm({
     value: string,
     list: string[],
     setter: React.Dispatch<React.SetStateAction<string[]>>,
-    clearInput: () => void
+    clearInput: () => void,
+    maxCount = 20
   ) => {
     const clean = value.trim();
     if (!clean) return;
+    if (list.length >= maxCount) {
+      setFormError(`You can add up to ${maxCount} entries in this section.`);
+      return;
+    }
+    setFormError(null);
     if (!list.some((i) => i.toLowerCase() === clean.toLowerCase())) {
       setter([...list, clean]);
     }
@@ -137,6 +281,21 @@ function PersonalNutritionForm({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    setSavedNotice(null);
+
+    if (
+      proteinTargetGrams < 10 ||
+      proteinTargetGrams > 400 ||
+      fiberTargetGrams < 5 ||
+      fiberTargetGrams > 120
+    ) {
+      setFormError(
+        'Protein target must be between 10–400g and fiber target between 5–120g.'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       await saveNutritionProfile({
@@ -144,13 +303,21 @@ function PersonalNutritionForm({
         allergies,
         intolerances,
         dietaryPreferences,
+        medicalConditions,
         customRestrictions,
         healthcareGuidanceNote: healthcareGuidanceNote.trim(),
         proteinTargetGrams,
         fiberTargetGrams,
       });
-      setSavedNotice(true);
-      window.setTimeout(() => setSavedNotice(false), 2500);
+      setSavedNotice(
+        'Saved. Food scans and Smart Kitchen recipes will now follow your preferences and medical conditions.'
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your nutrition profile.'
+      );
     } finally {
       setSaving(false);
     }
@@ -158,51 +325,76 @@ function PersonalNutritionForm({
 
   const handleDeleteProfile = async () => {
     setDeleting(true);
+    setFormError(null);
     try {
       await removeNutritionProfile();
+      setConfirmDeleteOpen(false);
+      setSavedNotice('Personal nutrition and medical data removed.');
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not delete nutrition profile.'
+      );
     } finally {
       setDeleting(false);
     }
   };
+
+  const lastUpdatedLabel = initialProfile?.updatedAt
+    ? new Date(initialProfile.updatedAt).toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : null;
 
   return (
     <AppShell>
       <form onSubmit={handleSave} className="max-w-4xl mx-auto space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/profile"
-              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition"
+              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition shrink-0"
               aria-label="Back to Profile"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
-                Optional Dietary Controls
+                Dietary & Medical Filters
+                {lastUpdatedLabel ? ` · Updated ${lastUpdatedLabel}` : ''}
               </p>
-              <h1 className="font-headline text-2xl sm:text-3xl font-bold">
+              <h1 className="font-headline text-2xl sm:text-3xl font-bold truncate">
                 Personal Nutrition
               </h1>
             </div>
           </div>
 
-          {nutritionDocExists ? (
-            <button
-              type="button"
-              disabled={deleting}
-              onClick={() => void handleDeleteProfile()}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-error/50 dark:border-dark-error/50 text-light-error dark:text-dark-error text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-error-container/30 cursor-pointer disabled:opacity-50"
-            >
-              {deleting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {hasPasscode ? (
+              <button
+                type="button"
+                onClick={onLockNow}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Lock</span>
+              </button>
+            ) : null}
+            {nutritionDocExists ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-error/50 dark:border-dark-error/50 text-light-error dark:text-dark-error text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-error-container/30 transition cursor-pointer"
+              >
                 <Trash2 className="w-3.5 h-3.5" />
-              )}
-              <span>Delete Nutrition Data</span>
-            </button>
-          ) : null}
+                <span>Delete Data</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {/* Non-Medical Disclaimer Banner */}
@@ -210,29 +402,28 @@ function PersonalNutritionForm({
           <ShieldAlert className="w-4 h-4 text-warning shrink-0 mt-0.5" />
           <p className="leading-relaxed">
             <strong>Informational support only:</strong> Personal Nutrition is
-            completely optional — NutriScan works fully without collecting any
-            dietary or health information. NutriScan never diagnoses medical
-            conditions, prescribes medical diets, or advises changing
-            medications. Always follow your licensed healthcare professional and
-            verify packaged labels for cross-contact allergens.
+            optional and used strictly to evaluate scanned foods and filter
+            Smart Kitchen recipes. NutriScan never diagnoses conditions,
+            prescribes medical diets, or replaces licensed medical advice.
           </p>
         </section>
 
         {/* Enable Toggle */}
         <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 flex items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h2 className="font-headline font-semibold text-base">
-              Apply dietary profile in Smart Kitchen
+              Strictly apply preferences & medical conditions in Smart Kitchen
             </h2>
             <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-              Enables deterministic allergen exclusion, cross-contact notices,
-              and preference matching on every recipe.
+              Blocks conflicting allergens, enforces dietary preferences, and
+              tailors recipes to your medical conditions automatically.
             </p>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={enabled}
+            aria-label="Enable dietary and medical filtering"
             onClick={() => setEnabled((prev) => !prev)}
             className={`w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0 cursor-pointer ${
               enabled
@@ -244,10 +435,112 @@ function PersonalNutritionForm({
           </button>
         </section>
 
+        {/* Medical Conditions Section (Full Width Highlight) */}
+        <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3.5">
+          <div className="flex items-start gap-2.5">
+            <HeartPulse className="w-5 h-5 text-light-primary dark:text-dark-primary shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-headline font-semibold text-base">
+                Medical Conditions
+              </h2>
+              <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                Every scanned food will tell you whether someone with these
+                conditions should eat or limit it, and Smart Kitchen will only
+                suggest compatible recipes.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {MEDICAL_CONDITION_PRESETS.map((cond) => {
+              const active = medicalConditions.includes(cond);
+              return (
+                <button
+                  key={cond}
+                  type="button"
+                  onClick={() =>
+                    toggleInList(medicalConditions, setMedicalConditions, cond)
+                  }
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    active
+                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                      : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                  }`}
+                >
+                  {cond}
+                </button>
+              );
+            })}
+            {medicalConditions
+              .filter(
+                (c) =>
+                  !MEDICAL_CONDITION_PRESETS.includes(
+                    c as (typeof MEDICAL_CONDITION_PRESETS)[number]
+                  )
+              )
+              .map((custom) => (
+                <span
+                  key={custom}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary"
+                >
+                  {custom}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMedicalConditions((prev) =>
+                        prev.filter((x) => x !== custom)
+                      )
+                    }
+                    aria-label={`Remove ${custom}`}
+                    className="cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))}
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={conditionInput}
+              onChange={(e) => setConditionInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addCustomTag(
+                    conditionInput,
+                    medicalConditions,
+                    setMedicalConditions,
+                    () => setConditionInput('')
+                  );
+                }
+              }}
+              placeholder="Add custom condition (e.g. Fatty Liver, Anemia)..."
+              aria-label="Add custom medical condition"
+              className="flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                addCustomTag(
+                  conditionInput,
+                  medicalConditions,
+                  setMedicalConditions,
+                  () => setConditionInput('')
+                )
+              }
+              className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+            </button>
+          </div>
+        </section>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
           {/* Left Column: Allergies & Intolerances */}
-          <div className="space-y-5">
-            {/* Allergies */}
+          <div className="space-y-5 min-w-0">
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3">
               <div>
                 <h2 className="font-headline font-semibold text-base">
@@ -255,7 +548,7 @@ function PersonalNutritionForm({
                 </h2>
                 <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   Recipes containing matching ingredients or synonyms are
-                  deterministically blocked.
+                  blocked automatically.
                 </p>
               </div>
 
@@ -272,7 +565,7 @@ function PersonalNutritionForm({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                         active
                           ? 'bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface'
+                          : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
                       }`}
                     >
                       {allergen}
@@ -308,8 +601,17 @@ function PersonalNutritionForm({
                   type="text"
                   value={allergyInput}
                   onChange={(e) => setAllergyInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomTag(allergyInput, allergies, setAllergies, () =>
+                        setAllergyInput('')
+                      );
+                    }
+                  }}
                   placeholder="Add custom allergen..."
-                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+                  aria-label="Add custom allergen"
+                  className="flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
                 />
                 <button
                   type="button"
@@ -318,7 +620,7 @@ function PersonalNutritionForm({
                       setAllergyInput('')
                     )
                   }
-                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -334,7 +636,7 @@ function PersonalNutritionForm({
               <div className="flex flex-wrap gap-2">
                 {intolerances.length === 0 ? (
                   <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    None added yet (e.g. Lactose, Garlic, Histamine).
+                    None added yet (for example: Lactose, Garlic, Histamine).
                   </p>
                 ) : (
                   intolerances.map((item) => (
@@ -364,8 +666,20 @@ function PersonalNutritionForm({
                   type="text"
                   value={intoleranceInput}
                   onChange={(e) => setIntoleranceInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomTag(
+                        intoleranceInput,
+                        intolerances,
+                        setIntolerances,
+                        () => setIntoleranceInput('')
+                      );
+                    }
+                  }}
                   placeholder="Add intolerance (e.g. Lactose)..."
-                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+                  aria-label="Add food intolerance"
+                  className="flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
                 />
                 <button
                   type="button"
@@ -377,7 +691,7 @@ function PersonalNutritionForm({
                       () => setIntoleranceInput('')
                     )
                   }
-                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -387,8 +701,7 @@ function PersonalNutritionForm({
           </div>
 
           {/* Right Column: Preferences, Restrictions, Targets & Guidance Note */}
-          <div className="space-y-5">
-            {/* Dietary Preferences */}
+          <div className="space-y-5 min-w-0">
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3">
               <h2 className="font-headline font-semibold text-base">
                 Dietary Preferences
@@ -410,7 +723,7 @@ function PersonalNutritionForm({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                         active
                           ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container'
+                          : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
                       }`}
                     >
                       {pref}
@@ -420,7 +733,6 @@ function PersonalNutritionForm({
               </div>
             </section>
 
-            {/* User-Entered Restrictions */}
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3">
               <h2 className="font-headline font-semibold text-base">
                 Personal Dietary Restrictions
@@ -442,7 +754,7 @@ function PersonalNutritionForm({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                         active
                           ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container'
+                          : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
                       }`}
                     >
                       {r}
@@ -477,8 +789,20 @@ function PersonalNutritionForm({
                   type="text"
                   value={restrictionInput}
                   onChange={(e) => setRestrictionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomTag(
+                        restrictionInput,
+                        customRestrictions,
+                        setCustomRestrictions,
+                        () => setRestrictionInput('')
+                      );
+                    }
+                  }}
                   placeholder="Add custom restriction..."
-                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+                  aria-label="Add custom dietary restriction"
+                  className="flex-1 min-w-0 min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
                 />
                 <button
                   type="button"
@@ -490,7 +814,7 @@ function PersonalNutritionForm({
                       () => setRestrictionInput('')
                     )
                   }
-                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -498,7 +822,6 @@ function PersonalNutritionForm({
               </div>
             </section>
 
-            {/* Macro Targets & Clinician Note */}
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-4">
               <h2 className="font-headline font-semibold text-base">
                 Daily Targets & Healthcare Notes
@@ -557,7 +880,6 @@ function PersonalNutritionForm({
                   maxLength={500}
                   value={healthcareGuidanceNote}
                   onChange={(e) => setHealthcareGuidanceNote(e.target.value)}
-                  placeholder="Optional notes from your dietitian or clinician (e.g., prefer low-sodium broths, avoid grapefruit)."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs leading-relaxed"
                 />
               </div>
@@ -565,14 +887,29 @@ function PersonalNutritionForm({
           </div>
         </div>
 
+        {/* Form Error / Success Feedback */}
+        {formError ? (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-xs flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        ) : null}
+
+        {savedNotice ? (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-success/12 border border-success/30 text-success text-xs flex items-start gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{savedNotice}</span>
+          </div>
+        ) : null}
+
         {/* Save Bar */}
-        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-          {savedNotice ? (
-            <span className="text-xs font-semibold text-success inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Personal nutrition profile saved</span>
-            </span>
-          ) : null}
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
           <button
             type="submit"
             disabled={saving}
@@ -583,10 +920,21 @@ function PersonalNutritionForm({
             ) : (
               <Save className="w-4 h-4" />
             )}
-            <span>Save Nutrition Profile</span>
+            <span>Save Nutrition & Medical Profile</span>
           </button>
         </div>
       </form>
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title="Delete personal nutrition data?"
+        description="This permanently deletes your saved allergies, intolerances, dietary preferences, and medical conditions from your NutriScan account."
+        confirmLabel="Delete Data"
+        destructive
+        loading={deleting}
+        onConfirm={handleDeleteProfile}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </AppShell>
   );
 }

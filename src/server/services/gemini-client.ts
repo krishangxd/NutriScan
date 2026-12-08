@@ -1,5 +1,6 @@
 import {
   GoogleGenAI,
+  ThinkingLevel,
   type GenerateContentParameters,
   type GenerateContentResponse,
 } from '@google/genai';
@@ -187,9 +188,16 @@ export async function generateContentWithRetry(
     }
 
     try {
+      const mergedConfig = {
+        ...request.config,
+        thinkingConfig: request.config?.thinkingConfig ?? {
+          thinkingLevel: ThinkingLevel.LOW,
+        },
+      };
       return await ai.models.generateContent({
         ...request,
         model: attempt.model,
+        config: mergedConfig,
       });
     } catch (error) {
       lastError = error;

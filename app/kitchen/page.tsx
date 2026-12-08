@@ -4,19 +4,20 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChefHat,
   Clock,
   Heart,
-  Leaf,
+  HeartPulse,
   Loader2,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
-import type { CompatibilityStatus } from '@/src/lib/types';
+import type { CompatibilityStatus, NutriSavedRecipe } from '@/src/lib/types';
 
 interface RecommendApiRecipe {
   title: string;
@@ -55,6 +56,11 @@ export default function SmartKitchenPage() {
   const [tab, setTab] = useState<'all' | 'favorites'>('all');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [recipeToDelete, setRecipeToDelete] = useState<NutriSavedRecipe | null>(
+    null
+  );
+  const [deletingRecipe, setDeletingRecipe] = useState(false);
 
   const activeItems = useMemo(
     () => foodItems.filter((i) => i.consumptionStatus === 'active'),
@@ -68,6 +74,15 @@ export default function SmartKitchenPage() {
   );
 
   const excludedCount = activeItems.length - suitableItems.length;
+
+  const hasActiveConstraints = Boolean(
+    nutritionProfile?.enabled &&
+      (nutritionProfile.allergies.length > 0 ||
+        nutritionProfile.intolerances.length > 0 ||
+        nutritionProfile.dietaryPreferences.length > 0 ||
+        nutritionProfile.medicalConditions.length > 0 ||
+        nutritionProfile.customRestrictions.length > 0)
+  );
 
   const displayedRecipes = useMemo(() => {
     const base =
@@ -89,6 +104,7 @@ export default function SmartKitchenPage() {
   const handleFindRecipes = async () => {
     setGenerating(true);
     setError(null);
+    setSuccessMsg(null);
     try {
       const payload = {
         inventory: suitableItems.map((i) => ({
@@ -111,6 +127,7 @@ export default function SmartKitchenPage() {
               allergies: nutritionProfile.allergies,
               intolerances: nutritionProfile.intolerances,
               dietaryPreferences: nutritionProfile.dietaryPreferences,
+              medicalConditions: nutritionProfile.medicalConditions,
               customRestrictions: nutritionProfile.customRestrictions,
               healthcareGuidanceNote: nutritionProfile.healthcareGuidanceNote,
             }
@@ -124,13 +141,16 @@ export default function SmartKitchenPage() {
 
       if (!res.recipes || res.recipes.length === 0) {
         setError(
-          'No safe matching recipes passed your allergen and dietary filters. Try adjusting your ingredients or priorities.'
+          'No safe matching recipes passed your dietary preferences, allergens, and medical condition filters. Try adjusting your ingredients or priorities.'
         );
         return;
       }
 
       await saveGeneratedRecipesBatch(res.recipes);
       setTab('all');
+      setSuccessMsg(
+        `Added ${res.recipes.length} recipe${res.recipes.length === 1 ? '' : 's'} matched to your preferences and medical profile.`
+      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -142,33 +162,89 @@ export default function SmartKitchenPage() {
     }
   };
 
+  const handleConfirmDeleteRecipe = async () => {
+    if (!recipeToDelete) return;
+    setDeletingRecipe(true);
+    try {
+      await removeRecipe(recipeToDelete.id);
+      setRecipeToDelete(null);
+    } finally {
+      setDeletingRecipe(false);
+    }
+  };
+
   return (
     <AppShell>
       <div className="space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
-              Waste-Aware Recipe Intelligence
+              Preference & Condition-Matched Recipes
             </p>
             <h1 className="font-headline text-3xl font-bold tracking-tight">
               Smart Kitchen
             </h1>
             <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-              Set Health and Taste priorities independently — NutriScan builds
-              recipes around food assessed as suitable for use.
+              Recipes are strictly filtered by your dietary preferences,
+              allergens, medical conditions, and suitable pantry items.
             </p>
           </div>
-          <div className="text-xs font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <div className="text-xs font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
             {suitableItems.length} suitable pantry item
             {suitableItems.length === 1 ? '' : 's'} ready
           </div>
         </div>
 
+        {/* Active Preferences & Medical Condition Filter Bar */}
+        <section className="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary shrink-0 mt-0.5" />
+            <div className="text-xs space-y-1 min-w-0">
+              <p className="font-semibold">
+                {hasActiveConstraints
+                  ? 'Strict Preference & Medical Filtering Active'
+                  : 'No dietary or medical filters set yet'}
+              </p>
+              {hasActiveConstraints && nutritionProfile ? (
+                <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                  {[
+                    nutritionProfile.medicalConditions.length > 0
+                      ? `Conditions: ${nutritionProfile.medicalConditions.join(', ')}`
+                      : '',
+                    nutritionProfile.dietaryPreferences.length > 0
+                      ? `Preferences: ${nutritionProfile.dietaryPreferences.join(', ')}`
+                      : '',
+                    nutritionProfile.allergies.length > 0
+                      ? `Excluding: ${nutritionProfile.allergies.join(', ')}`
+                      : '',
+                    nutritionProfile.intolerances.length > 0
+                      ? `Intolerances: ${nutritionProfile.intolerances.join(', ')}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              ) : (
+                <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Add your dietary preferences, allergies, or medical conditions
+                  so Smart Kitchen only prescribes meals suited to you.
+                </p>
+              )}
+            </div>
+          </div>
+          <Link
+            href="/nutrition"
+            className="min-h-[38px] px-3.5 py-2 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition text-center shrink-0"
+          >
+            {hasActiveConstraints ? 'Edit Filters' : 'Set Preferences & Conditions'}
+          </Link>
+        </section>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Independent Priority Sliders & Controls */}
-          <div className="lg:col-span-5 space-y-4">
-            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-6 space-y-5 shadow-xs">
+          <div className="lg:col-span-5 space-y-4 min-w-0">
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 sm:p-6 space-y-5">
               {/* Independent Health Priority Slider */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -221,7 +297,7 @@ export default function SmartKitchenPage() {
                   className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high accent-light-primary dark:accent-dark-primary cursor-pointer"
                 />
                 <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Aromatics, bold seasoning depth, and satisfying textures.
+                  Aromatics, seasoning depth, and satisfying textures.
                 </p>
               </div>
 
@@ -237,7 +313,7 @@ export default function SmartKitchenPage() {
                   type="checkbox"
                   checked={cookWithWhatIHave}
                   onChange={(e) => setCookWithWhatIHave(e.target.checked)}
-                  className="w-4 h-4 accent-light-primary dark:accent-dark-primary cursor-pointer"
+                  className="w-4 h-4 accent-light-primary dark:accent-dark-primary cursor-pointer shrink-0"
                 />
               </label>
 
@@ -250,26 +326,39 @@ export default function SmartKitchenPage() {
                 {generating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Crafting Validated Recipes...</span>
+                    <span>Finding Compatible Recipes...</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4" />
-                    <span>Find Recipes</span>
+                    <ChefHat className="w-4 h-4" />
+                    <span>Find Compatible Recipes</span>
                   </>
                 )}
               </button>
 
               {error ? (
-                <div className="p-3.5 rounded-xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-xs flex items-start gap-2">
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-xs flex items-start gap-2"
+                >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
               ) : null}
+
+              {successMsg ? (
+                <div
+                  role="status"
+                  className="p-3.5 rounded-xl bg-success/12 border border-success/30 text-success text-xs flex items-start gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{successMsg}</span>
+                </div>
+              ) : null}
             </section>
 
-            {/* Safety & Dietary Gate Transparency */}
-            <div className="rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 p-4 space-y-2.5 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            {/* Safety Gate Transparency */}
+            <div className="rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/40 dark:border-dark-outline-variant/40 p-4 space-y-2 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
               <div className="flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-success shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
@@ -277,29 +366,15 @@ export default function SmartKitchenPage() {
                   as <strong>Suitable for use</strong> are passed to Smart
                   Kitchen.
                   {excludedCount > 0
-                    ? ` ${excludedCount} active item${excludedCount === 1 ? ' is' : 's are'} currently excluded (unassessed or flagged for inspection) until scanned as suitable.`
+                    ? ` ${excludedCount} active item${excludedCount === 1 ? ' is' : 's are'} currently excluded until scanned as suitable.`
                     : ''}
                 </p>
               </div>
-              {nutritionProfile?.enabled ? (
-                <div className="flex items-start gap-2 pt-1 border-t border-light-outline-variant/30 dark:border-dark-outline-variant/30">
-                  <Leaf className="w-4 h-4 text-light-primary dark:text-dark-primary shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">
-                    <strong>Dietary profile active:</strong>{' '}
-                    {nutritionProfile.allergies.length > 0
-                      ? `Strictly excluding ${nutritionProfile.allergies.join(', ')}. `
-                      : ''}
-                    {nutritionProfile.dietaryPreferences.length > 0
-                      ? `Preferences: ${nutritionProfile.dietaryPreferences.join(', ')}.`
-                      : 'Deterministic compatibility checks enabled.'}
-                  </p>
-                </div>
-              ) : null}
             </div>
           </div>
 
           {/* Right Column: Recipe Results & Favorites */}
-          <div className="lg:col-span-7 space-y-4">
+          <div className="lg:col-span-7 space-y-4 min-w-0">
             <div className="flex items-center justify-between gap-3">
               <div
                 role="tablist"
@@ -311,9 +386,9 @@ export default function SmartKitchenPage() {
                   role="tab"
                   aria-selected={tab === 'all'}
                   onClick={() => setTab('all')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     tab === 'all'
-                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
+                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary'
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                   }`}
                 >
@@ -324,9 +399,9 @@ export default function SmartKitchenPage() {
                   role="tab"
                   aria-selected={tab === 'favorites'}
                   onClick={() => setTab('favorites')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     tab === 'favorites'
-                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
+                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary'
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                   }`}
                 >
@@ -335,7 +410,23 @@ export default function SmartKitchenPage() {
               </div>
             </div>
 
-            {displayedRecipes.length === 0 ? (
+            {generating ? (
+              <div className="space-y-3.5" aria-busy="true" aria-label="Generating recipes">
+                {[1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3"
+                  >
+                    <div className="h-5 w-2/3 rounded-lg bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                    <div className="h-3.5 w-full rounded-lg bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                    <div className="flex gap-2">
+                      <div className="h-6 w-20 rounded-lg bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                      <div className="h-6 w-20 rounded-lg bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : displayedRecipes.length === 0 ? (
               <div className="rounded-3xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-outline-variant dark:border-dark-outline-variant p-10 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container flex items-center justify-center mx-auto">
                   <ChefHat className="w-6 h-6 text-light-primary dark:text-dark-primary" />
@@ -347,8 +438,8 @@ export default function SmartKitchenPage() {
                 </h2>
                 <p className="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-md mx-auto">
                   {tab === 'favorites'
-                    ? 'Tap the heart button on any recipe you enjoy to save it here for quick cooking later.'
-                    : 'Set your Health and Taste sliders and click Find Recipes to generate allergen-checked meals tailored to your kitchen.'}
+                    ? 'Tap the heart button on any recipe to save it here for quick cooking later.'
+                    : 'Click Find Compatible Recipes to generate meals filtered strictly for your dietary preferences and medical conditions.'}
                 </p>
               </div>
             ) : (
@@ -380,7 +471,7 @@ export default function SmartKitchenPage() {
                               ? 'Remove from favorites'
                               : 'Save to favorites'
                           }
-                          className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
                         >
                           <Heart
                             className={`w-4 h-4 ${
@@ -392,9 +483,9 @@ export default function SmartKitchenPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void removeRecipe(recipe.id)}
+                          onClick={() => setRecipeToDelete(recipe)}
                           aria-label={`Delete ${recipe.title}`}
-                          className="w-9 h-9 rounded-xl flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -402,17 +493,17 @@ export default function SmartKitchenPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono font-semibold">
+                      <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono font-semibold tabular-nums">
                         Health {recipe.healthMatchScore}%
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-mono font-semibold">
+                      <span className="px-2.5 py-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-mono font-semibold tabular-nums">
                         Taste {recipe.tasteMatchScore}%
                       </span>
                       <span className="inline-flex items-center gap-1 text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono">
                         <Clock className="w-3.5 h-3.5" />
                         {recipe.prepMinutes}m
                       </span>
-                      <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono">
+                      <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono tabular-nums">
                         {recipe.calories} kcal · {recipe.proteinGrams}g P
                       </span>
                     </div>
@@ -438,6 +529,17 @@ export default function SmartKitchenPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(recipeToDelete)}
+        title={`Delete "${recipeToDelete?.title || 'recipe'}"?`}
+        description="This removes the saved recipe from your Smart Kitchen collection."
+        confirmLabel="Delete Recipe"
+        destructive
+        loading={deletingRecipe}
+        onConfirm={handleConfirmDeleteRecipe}
+        onCancel={() => setRecipeToDelete(null)}
+      />
     </AppShell>
   );
 }

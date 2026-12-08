@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="NutriScan">
+  <rect width="64" height="64" rx="16" fill="#012D1D" />
+  <path
+    d="M46 18C32 18 21 26.5 18 41.5C29.5 44 43 37.5 46 18Z"
+    fill="none"
+    stroke="#E7F3EC"
+    stroke-width="3.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M18 46C22.5 39 29.5 32.5 38 27"
+    fill="none"
+    stroke="#6EE7B7"
+    stroke-width="3.2"
+    stroke-linecap="round"
+  />
+</svg>

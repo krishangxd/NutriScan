@@ -15,6 +15,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Printer,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -265,6 +266,7 @@ function RecipeDetailsContent() {
               allergies: nutritionProfile.allergies,
               intolerances: nutritionProfile.intolerances,
               dietaryPreferences: nutritionProfile.dietaryPreferences,
+              medicalConditions: nutritionProfile.medicalConditions,
               customRestrictions: nutritionProfile.customRestrictions,
               healthcareGuidanceNote: nutritionProfile.healthcareGuidanceNote,
             }
@@ -333,11 +335,11 @@ function RecipeDetailsContent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 no-print">
             <button
               type="button"
               onClick={() => void toggleFavoriteRecipe(recipe)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
             >
               <Heart
                 className={`w-4 h-4 ${
@@ -351,7 +353,7 @@ function RecipeDetailsContent() {
             <button
               type="button"
               onClick={handleCopyIngredients}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
             >
               {copied ? (
                 <>
@@ -364,6 +366,14 @@ function RecipeDetailsContent() {
                   <span>Copy List</span>
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print</span>
             </button>
           </div>
         </div>

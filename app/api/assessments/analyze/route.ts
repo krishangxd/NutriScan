@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
-  freshnessEstimationService,
+  comprehensiveFoodAssessmentService,
   uncertaintyAssessmentService,
-  visualConditionService,
 } from '@/src/server/services/food-intelligence.services';
 import {
   formatGeminiRouteError,
@@ -17,6 +16,7 @@ const AnalyzeRequestSchema = z.object({
   confirmedFoodName: z.string().trim().min(1).max(120),
   confirmedCategory: z.string().trim().min(1).max(40),
   classificationConfidence: z.number().min(0).max(100).optional(),
+  medicalConditions: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   userContext: z
     .object({
       purchaseDate: z.string().max(32).optional(),
@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
       confirmedFoodName,
       confirmedCategory,
       classificationConfidence,
+      medicalConditions,
       userContext,
     } = parsed.data;
 
@@ -61,43 +62,41 @@ export async function POST(req: NextRequest) {
       storageConditions: userContext?.storageConditions || undefined,
     };
 
-    // Stage 1: Independent Visual Condition Service
-    const visualCondition = await visualConditionService.inspectSurface(
+    // Single fast unified multimodal call (Visual Condition + Freshness + Nutrients + Medical Guidance)
+    const assessed = await comprehensiveFoodAssessmentService.assess({
       imageBase64,
       mimeType,
-      confirmedFoodName
-    );
-
-    // Stage 2: Independent Freshness Estimation Service (visual cues + user context)
-    const freshness = await freshnessEstimationService.estimateFreshness({
       foodName: confirmedFoodName,
       category,
-      visualCondition,
       userContext: context,
+      medicalConditions,
     });
 
-    // Stage 3: Independent Deterministic Uncertainty Assessment Service
+    // Deterministic Uncertainty Assessment (0ms)
     const uncertainty = uncertaintyAssessmentService.evaluateUncertainty({
       foodName: confirmedFoodName,
       classificationConfidence: classificationConfidence ?? 75,
-      visualCondition,
+      visualCondition: assessed.visualCondition,
       userContext: context,
     });
 
     return NextResponse.json({
       analysis: {
-        visibleCondition: visualCondition.visibleConditionSummary,
-        abnormalities: visualCondition.abnormalities,
-        estimatedFreshness: freshness.estimatedFreshnessWindow,
-        freshnessStatusLabel: freshness.freshnessStatusLabel,
-        suitabilityStatus: freshness.suitabilityStatus,
+        visibleCondition: assessed.visualCondition.visibleConditionSummary,
+        abnormalities: assessed.visualCondition.abnormalities,
+        estimatedFreshness: assessed.freshness.estimatedFreshnessWindow,
+        freshnessStatusLabel: assessed.freshness.freshnessStatusLabel,
+        suitabilityStatus: assessed.freshness.suitabilityStatus,
         confidenceScore: uncertainty.confidenceScore,
         uncertaintyLevel: mapUncertaintyEnum(uncertainty.uncertaintyLevel),
         uncertaintyNote: uncertainty.uncertaintyNotes,
         canDetermine: uncertainty.modelCapabilities.canDetermine,
         cannotDetermine: uncertainty.modelCapabilities.cannotDetermine,
-        storageRecommendation: freshness.storageRecommendation,
-        caloriesNote: freshness.caloriesEstimate,
+        storageRecommendation: assessed.freshness.storageRecommendation,
+        caloriesNote: assessed.freshness.caloriesEstimate,
+        nutrients: assessed.nutrients,
+        keyNutrients: assessed.keyNutrients,
+        medicalGuidance: assessed.medicalGuidance,
         modelVersion: NUTRISCAN_AI_MODEL,
       },
     });

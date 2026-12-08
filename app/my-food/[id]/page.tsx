@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { FoodImage } from '@/components/FoodImage';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import {
@@ -48,6 +49,7 @@ export default function FoodItemDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -102,8 +104,12 @@ export default function FoodItemDetailPage() {
 
   const handleSaveMetadata = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!item || !name.trim()) return;
+    if (!item || !name.trim()) {
+      setSaveError('Food name cannot be empty.');
+      return;
+    }
     setSaving(true);
+    setSaveError(null);
     try {
       const parsedQty = Number(quantityAmount);
       const updated = await editFoodItem(item, {
@@ -121,7 +127,11 @@ export default function FoodItemDetailPage() {
       });
       setItem(updated);
       setSavedBanner(true);
-      setTimeout(() => setSavedBanner(false), 2200);
+      setTimeout(() => setSavedBanner(false), 2400);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Could not save item changes.'
+      );
     } finally {
       setSaving(false);
     }
@@ -187,11 +197,11 @@ export default function FoodItemDetailPage() {
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
-                Individual Food Details
+                Food Details · Updated {formatRelativeDate(item.updatedAt)}
               </p>
-              <h1 className="font-headline text-2xl sm:text-3xl font-bold">
+              <h1 className="font-headline text-2xl sm:text-3xl font-bold truncate">
                 {item.name}
               </h1>
             </div>
@@ -417,10 +427,21 @@ export default function FoodItemDetailPage() {
                 </button>
 
                 <div className="flex items-center gap-3">
+                  {saveError ? (
+                    <span
+                      role="alert"
+                      className="text-xs font-medium text-light-error dark:text-dark-error"
+                    >
+                      {saveError}
+                    </span>
+                  ) : null}
                   {savedBanner ? (
-                    <span className="text-xs font-semibold text-success inline-flex items-center gap-1">
+                    <span
+                      role="status"
+                      className="text-xs font-semibold text-success inline-flex items-center gap-1"
+                    >
                       <Check className="w-3.5 h-3.5" />
-                      <span>Saved</span>
+                      <span>Changes saved</span>
                     </span>
                   ) : null}
                   <button
@@ -520,46 +541,16 @@ export default function FoodItemDetailPage() {
         </div>
       </div>
 
-      {/* Delete Confirmation Modal */}
-      {confirmDelete ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-item-title"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="max-w-sm w-full rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-6 space-y-4 shadow-xl">
-            <h2
-              id="delete-item-title"
-              className="font-headline text-lg font-bold"
-            >
-              Delete {item.name}?
-            </h2>
-            <p className="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              This permanently removes this food item and all of its historical
-              scans from your account.
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleDelete()}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                <span>Delete</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmModal
+        open={confirmDelete}
+        title={`Delete ${item.name}?`}
+        description="This permanently removes this food item and all of its historical scans from your account."
+        confirmLabel="Delete"
+        destructive
+        loading={deleting}
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </AppShell>
   );
 }

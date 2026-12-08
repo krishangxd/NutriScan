@@ -12,12 +12,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
@@ -125,6 +121,7 @@ service cloud.firestore {
           'detectedCategory', 'visibleCondition', 'abnormalities', 'estimatedFreshness',
           'suitabilityStatus', 'confidenceScore', 'uncertaintyLevel', 'uncertaintyNote',
           'canDetermine', 'cannotDetermine', 'storageRecommendation', 'caloriesNote',
+          'keyNutrients', 'medicalGuidance',
           'contextPurchaseDate', 'contextOpeningDate', 'contextStorageConditions',
           'modelVersion', 'createdAt'
         ])
@@ -133,6 +130,7 @@ service cloud.firestore {
           'detectedCategory', 'visibleCondition', 'abnormalities', 'estimatedFreshness',
           'suitabilityStatus', 'confidenceScore', 'uncertaintyLevel', 'uncertaintyNote',
           'canDetermine', 'cannotDetermine', 'storageRecommendation', 'caloriesNote',
+          'keyNutrients', 'medicalGuidance',
           'contextPurchaseDate', 'contextOpeningDate', 'contextStorageConditions',
           'modelVersion', 'createdAt'
         ])
@@ -156,6 +154,8 @@ service cloud.firestore {
         && isStringListBounded(data.cannotDetermine, 6)
         && isStringBounded(data.storageRecommendation, 1, 500)
         && isStringBounded(data.caloriesNote, 0, 160)
+        && isStringListBounded(data.keyNutrients, 16)
+        && isStringListBounded(data.medicalGuidance, 10)
         && isStringBounded(data.contextPurchaseDate, 0, 32)
         && isStringBounded(data.contextOpeningDate, 0, 32)
         && isStringBounded(data.contextStorageConditions, 0, 240)
@@ -229,13 +229,13 @@ service cloud.firestore {
     function isValidNutritionProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
-          'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
-          'fiberTargetGrams', 'createdAt', 'updatedAt'
+          'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
+          'proteinTargetGrams', 'fiberTargetGrams', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
-          'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
-          'fiberTargetGrams', 'createdAt', 'updatedAt'
+          'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
+          'proteinTargetGrams', 'fiberTargetGrams', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
@@ -244,6 +244,7 @@ service cloud.firestore {
         && isStringListBounded(data.allergies, 25)
         && isStringListBounded(data.intolerances, 25)
         && isStringListBounded(data.dietaryPreferences, 15)
+        && isStringListBounded(data.medicalConditions, 20)
         && isStringListBounded(data.customRestrictions, 20)
         && isStringBounded(data.healthcareGuidanceNote, 0, 500)
         && data.proteinTargetGrams is int && data.proteinTargetGrams >= 10 && data.proteinTargetGrams <= 400
@@ -417,8 +418,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
-            'customRestrictions', 'healthcareGuidanceNote', 'proteinTargetGrams',
-            'fiberTargetGrams', 'updatedAt'
+            'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
+            'proteinTargetGrams', 'fiberTargetGrams', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && docId == 'profile';
       }

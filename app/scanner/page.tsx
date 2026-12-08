@@ -15,11 +15,14 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  HeartPulse,
   Loader2,
+  Plus,
   RotateCcw,
+  ScanLine,
   ShieldAlert,
-  Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useNutriScan } from '@/components/NutriScanProvider';
@@ -27,7 +30,9 @@ import { postAiJson } from '@/src/lib/api-client';
 import { localPhotoStorage } from '@/src/lib/photo-storage';
 import {
   FOOD_CATEGORIES,
+  MEDICAL_CONDITION_PRESETS,
   STORAGE_LOCATIONS,
+  serializeMedicalGuidance,
   type AnalyzeFoodResponse,
   type FoodCategory,
   type FoodClassificationResult,
@@ -35,7 +40,12 @@ import {
 
 async function compressFileToDataUrl(
   file: File
-): Promise<{ dataUrl: string; base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' }> {
+): Promise<{
+  dataUrl: string;
+  base64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  sizeKb: number;
+}> {
   const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
   const mime = allowed.has(file.type) ? file.type : 'image/jpeg';
 
@@ -47,7 +57,8 @@ async function compressFileToDataUrl(
       img.onerror = () =>
         reject(new Error('Unsupported or corrupted image file.'));
       img.onload = () => {
-        const maxDim = 1280;
+        // Compact 896px cap + 0.76 quality dramatically cuts upload and AI latency
+        const maxDim = 896;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           const ratio = Math.min(maxDim / width, maxDim / height);
@@ -65,9 +76,10 @@ async function compressFileToDataUrl(
         ctx.drawImage(img, 0, 0, width, height);
         const outputMime: 'image/jpeg' | 'image/webp' =
           mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
-        const dataUrl = canvas.toDataURL(outputMime, 0.84);
+        const dataUrl = canvas.toDataURL(outputMime, 0.76);
         const base64 = dataUrl.split(',')[1] || '';
-        resolve({ dataUrl, base64, mimeType: outputMime });
+        const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+        resolve({ dataUrl, base64, mimeType: outputMime, sizeKb });
       };
       img.src = String(reader.result);
     };
@@ -79,7 +91,7 @@ function ScannerWorkflow() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rescanItemId = searchParams.get('rescanItemId');
-  const { foodItems, saveScanAssessment } = useNutriScan();
+  const { foodItems, nutritionProfile, saveScanAssessment } = useNutriScan();
 
   const existingItem = useMemo(
     () =>
@@ -102,6 +114,7 @@ function ScannerWorkflow() {
     base64: string;
     mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
     source: 'camera' | 'gallery';
+    sizeKb: number;
   } | null>(null);
 
   const [classification, setClassification] =
@@ -135,6 +148,70 @@ function ScannerWorkflow() {
     existingItem?.storageConditions || ''
   );
 
+  // Medical conditions to check during this scan (defaults to user's saved medical conditions)
+  const [extraConditions, setExtraConditions] = useState<string[]>([]);
+  const [removedProfileConditions, setRemovedProfileConditions] = useState<
+    string[]
+  >([]);
+  const [customConditionInput, setCustomConditionInput] = useState('');
+
+  const selectedConditions = useMemo(() => {
+    const profileBase = (nutritionProfile?.medicalConditions ?? []).filter(
+      (c) => !removedProfileConditions.includes(c)
+    );
+    const merged = [...profileBase];
+    for (const c of extraConditions) {
+      if (!merged.some((m) => m.toLowerCase() === c.toLowerCase())) {
+        merged.push(c);
+      }
+    }
+    return merged.slice(0, 10);
+  }, [
+    nutritionProfile?.medicalConditions,
+    removedProfileConditions,
+    extraConditions,
+  ]);
+
+  const toggleCondition = (condition: string) => {
+    const isSelected = selectedConditions.some(
+      (c) => c.toLowerCase() === condition.toLowerCase()
+    );
+    if (isSelected) {
+      if (
+        (nutritionProfile?.medicalConditions ?? []).some(
+          (c) => c.toLowerCase() === condition.toLowerCase()
+        )
+      ) {
+        setRemovedProfileConditions((prev) =>
+          prev.includes(condition) ? prev : [...prev, condition]
+        );
+      }
+      setExtraConditions((prev) =>
+        prev.filter((c) => c.toLowerCase() !== condition.toLowerCase())
+      );
+    } else {
+      setRemovedProfileConditions((prev) =>
+        prev.filter((c) => c.toLowerCase() !== condition.toLowerCase())
+      );
+      setExtraConditions((prev) =>
+        prev.some((c) => c.toLowerCase() === condition.toLowerCase())
+          ? prev
+          : [...prev, condition]
+      );
+    }
+  };
+
+  const addCustomCondition = () => {
+    const clean = customConditionInput.trim();
+    if (!clean) return;
+    if (
+      !selectedConditions.some((c) => c.toLowerCase() === clean.toLowerCase())
+    ) {
+      setExtraConditions((prev) => [...prev, clean]);
+    }
+    setCustomConditionInput('');
+  };
+
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -154,8 +231,8 @@ function ScannerWorkflow() {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 960 },
+          width: { ideal: 1024 },
+          height: { ideal: 768 },
         },
         audio: false,
       });
@@ -178,11 +255,12 @@ function ScannerWorkflow() {
     imageBase64: string,
     mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
     dataUrl: string,
-    source: 'camera' | 'gallery'
+    source: 'camera' | 'gallery',
+    sizeKb: number
   ) => {
     setError(null);
     setIdentifying(true);
-    setCapturedImage({ dataUrl, base64: imageBase64, mimeType, source });
+    setCapturedImage({ dataUrl, base64: imageBase64, mimeType, source, sizeKb });
 
     try {
       const res = await postAiJson<{ classification: FoodClassificationResult }>(
@@ -222,9 +300,9 @@ function ScannerWorkflow() {
     if (!videoRef.current) return;
     const video = videoRef.current;
     const canvas = document.createElement('canvas');
-    const maxDim = 1280;
-    let width = video.videoWidth || 1024;
-    let height = video.videoHeight || 768;
+    const maxDim = 896;
+    let width = video.videoWidth || 896;
+    let height = video.videoHeight || 672;
     if (width > maxDim || height > maxDim) {
       const ratio = Math.min(maxDim / width, maxDim / height);
       width = Math.round(width * ratio);
@@ -235,10 +313,11 @@ function ScannerWorkflow() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.76);
     const base64 = dataUrl.split(',')[1] || '';
+    const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
     stopCamera();
-    await runIdentification(base64, 'image/jpeg', dataUrl, 'camera');
+    await runIdentification(base64, 'image/jpeg', dataUrl, 'camera', sizeKb);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -253,7 +332,8 @@ function ScannerWorkflow() {
         prepared.base64,
         prepared.mimeType,
         prepared.dataUrl,
-        'gallery'
+        'gallery',
+        prepared.sizeKb
       );
     } catch (err) {
       setError(
@@ -264,7 +344,10 @@ function ScannerWorkflow() {
 
   const handleRunAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!capturedImage || !confirmedName.trim()) return;
+    if (!capturedImage || !confirmedName.trim()) {
+      setError('Please enter a food name before running the assessment.');
+      return;
+    }
 
     setAnalyzing(true);
     setError(null);
@@ -279,6 +362,7 @@ function ScannerWorkflow() {
           confirmedCategory,
           classificationConfidence:
             classification?.classificationConfidence ?? 75,
+          medicalConditions: selectedConditions,
           userContext: {
             ...(purchaseDate ? { purchaseDate } : {}),
             ...(openingDate ? { openingDate } : {}),
@@ -290,7 +374,7 @@ function ScannerWorkflow() {
         }
       );
 
-      // Save full image locally in IndexedDB so Firestore stays fast & private
+      // Save compressed image locally in IndexedDB so Firestore stays fast & private
       const photoId = await localPhotoStorage.savePhoto(capturedImage.dataUrl);
 
       const parsedQty = Number(quantityAmount);
@@ -318,6 +402,10 @@ function ScannerWorkflow() {
         cannotDetermine: res.analysis.cannotDetermine,
         storageRecommendation: res.analysis.storageRecommendation,
         caloriesNote: res.analysis.caloriesNote,
+        keyNutrients: res.analysis.keyNutrients ?? [],
+        medicalGuidance: serializeMedicalGuidance(
+          res.analysis.medicalGuidance ?? []
+        ),
         modelVersion: res.analysis.modelVersion,
       });
 
@@ -328,7 +416,7 @@ function ScannerWorkflow() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not complete condition assessment.'
+          : 'Could not complete food assessment.'
       );
     } finally {
       setAnalyzing(false);
@@ -347,25 +435,25 @@ function ScannerWorkflow() {
     <AppShell>
       <div className="max-w-3xl mx-auto space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href={existingItem ? `/my-food/${existingItem.id}` : '/'}
-              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition"
+              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition shrink-0"
               aria-label="Go back"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
                 {existingItem
                   ? `Rescanning ${existingItem.name}`
-                  : 'Food Intelligence'}
+                  : 'Food Scanner'}
               </p>
-              <h1 className="font-headline text-2xl font-bold">
+              <h1 className="font-headline text-2xl font-bold truncate">
                 {step === 'capture'
                   ? 'Capture or Upload Food'
-                  : 'Confirm Food & Storage Context'}
+                  : 'Confirm Details & Medical Checks'}
               </h1>
             </div>
           </div>
@@ -373,7 +461,7 @@ function ScannerWorkflow() {
             <button
               type="button"
               onClick={resetScanner}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Retake</span>
@@ -390,10 +478,10 @@ function ScannerWorkflow() {
                 : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant/40 dark:border-dark-outline-variant/40 text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
-            <span className="w-5 h-5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center text-[11px] font-mono">
+            <span className="w-5 h-5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center text-[11px] font-mono shrink-0">
               1
             </span>
-            <span>Photograph & Identify</span>
+            <span className="truncate">Photo & Identify</span>
           </div>
           <div
             className={`p-3 rounded-xl border flex items-center gap-2 ${
@@ -402,15 +490,18 @@ function ScannerWorkflow() {
                 : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant/40 dark:border-dark-outline-variant/40 text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
-            <span className="w-5 h-5 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest flex items-center justify-center text-[11px] font-mono">
+            <span className="w-5 h-5 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest flex items-center justify-center text-[11px] font-mono shrink-0">
               2
             </span>
-            <span>Storage Context & Assessment</span>
+            <span className="truncate">Nutrients & Suitability</span>
           </div>
         </div>
 
         {error ? (
-          <div className="p-4 rounded-2xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-sm flex items-start gap-2.5">
+          <div
+            role="alert"
+            className="p-4 rounded-2xl bg-light-error-container/75 dark:bg-dark-error-container/75 text-light-on-error-container dark:text-dark-on-error-container text-sm flex items-start gap-2.5"
+          >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -428,14 +519,13 @@ function ScannerWorkflow() {
                     alt="Captured food preview"
                     className="w-full h-full object-cover opacity-50"
                   />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/35 text-white p-6 text-center space-y-2">
-                    <Loader2 className="w-8 h-8 animate-spin" />
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 text-white p-6 text-center space-y-2">
+                    <Loader2 className="w-7 h-7 animate-spin" />
                     <p className="font-headline font-semibold text-base">
                       Identifying food item...
                     </p>
                     <p className="text-xs opacity-85 max-w-xs">
-                      Classifying food type and preparing storage context
-                      prompts.
+                      Optimized to {capturedImage.sizeKb} KB for fast analysis.
                     </p>
                   </div>
                 </>
@@ -451,22 +541,25 @@ function ScannerWorkflow() {
                 </>
               ) : (
                 <div className="p-8 text-center space-y-3 max-w-sm">
-                  <div className="w-14 h-14 rounded-2xl bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container flex items-center justify-center mx-auto">
-                    <Camera className="w-7 h-7" />
+                  <div className="w-12 h-12 rounded-2xl bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container flex items-center justify-center mx-auto">
+                    <Camera className="w-6 h-6" />
                   </div>
                   <h2 className="font-headline font-semibold text-lg">
                     Take a clear, well-lit photograph
                   </h2>
                   <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                    Place one food item in even light so NutriScan can inspect
-                    outer texture, color, and any visible blemishes.
+                    Photos are automatically compressed in your browser for fast
+                    freshness, nutrient, and medical suitability checks.
                   </p>
                 </div>
               )}
             </div>
 
             {cameraError ? (
-              <div className="mx-5 mt-4 p-3.5 rounded-xl bg-warning/10 border border-warning/30 text-xs text-warning">
+              <div
+                role="alert"
+                className="mx-5 mt-4 p-3.5 rounded-xl bg-warning/10 border border-warning/30 text-xs text-warning"
+              >
                 {cameraError}
               </div>
             ) : null}
@@ -478,7 +571,7 @@ function ScannerWorkflow() {
                     type="button"
                     onClick={() => void captureFromCamera()}
                     disabled={identifying}
-                    className="min-h-[48px] px-6 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[48px] px-6 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer"
                   >
                     <Camera className="w-4 h-4" />
                     <span>Capture Photo</span>
@@ -486,7 +579,7 @@ function ScannerWorkflow() {
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="min-h-[48px] px-4 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium cursor-pointer"
+                    className="min-h-[48px] px-4 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
                   >
                     Cancel Camera
                   </button>
@@ -497,7 +590,7 @@ function ScannerWorkflow() {
                     type="button"
                     onClick={() => void startCamera()}
                     disabled={identifying}
-                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
                   >
                     <Camera className="w-4 h-4" />
                     <span>Open Camera</span>
@@ -506,7 +599,7 @@ function ScannerWorkflow() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={identifying}
-                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high font-semibold text-sm inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high font-semibold text-sm inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Upload from Gallery</span>
@@ -524,33 +617,41 @@ function ScannerWorkflow() {
             </div>
           </div>
         ) : (
-          /* STEP 2: FOOD IDENTIFICATION & USER CONTEXT FORM */
+          /* STEP 2: FOOD IDENTIFICATION, STORAGE & MEDICAL CONDITIONS */
           <form
             onSubmit={handleRunAssessment}
-            className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-6 sm:p-7 space-y-6"
+            className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 sm:p-7 space-y-6"
           >
             {classification && !classification.isFoodDetected ? (
-              <div className="p-3.5 rounded-xl bg-warning/10 border border-warning/30 text-xs text-warning flex items-start gap-2">
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-warning/10 border border-warning/30 text-xs text-warning flex items-start gap-2"
+              >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  No clear food item was automatically detected. You can enter
-                  the food name below or retake the photo in clearer lighting.
+                  No clear food item was automatically detected. Enter the food
+                  name below or retake the photo in clearer lighting.
                 </span>
               </div>
             ) : null}
 
             <div className="flex flex-col sm:flex-row gap-5 items-start">
               {capturedImage ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={capturedImage.dataUrl}
-                  alt={confirmedName || 'Captured food'}
-                  className="w-full sm:w-36 h-36 rounded-2xl object-cover shrink-0 border border-light-outline-variant/40 dark:border-dark-outline-variant/40"
-                />
+                <div className="w-full sm:w-36 shrink-0 space-y-1.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={capturedImage.dataUrl}
+                    alt={confirmedName || 'Captured food'}
+                    className="w-full sm:w-36 h-36 rounded-2xl object-cover border border-light-outline-variant/40 dark:border-dark-outline-variant/40"
+                  />
+                  <p className="text-[11px] font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant text-center">
+                    Compressed · {capturedImage.sizeKb} KB
+                  </p>
+                </div>
               ) : null}
 
-              <div className="flex-1 space-y-3 w-full">
-                <div className="flex items-center justify-between gap-2">
+              <div className="flex-1 space-y-3 w-full min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Food Identified</span>
@@ -625,19 +726,95 @@ function ScannerWorkflow() {
               </div>
             </div>
 
-            {classification?.clarifyingQuestions &&
-            classification.clarifyingQuestions.length > 0 ? (
-              <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container space-y-1.5">
-                <p className="text-xs font-semibold text-light-primary dark:text-dark-primary">
-                  Adding context improves freshness estimates
-                </p>
-                <ul className="list-disc pl-4 space-y-1 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  {classification.clarifyingQuestions.map((q) => (
-                    <li key={q}>{q}</li>
-                  ))}
-                </ul>
+            {/* Medical Conditions to Check */}
+            <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                  <p className="text-xs font-semibold">
+                    Check Medical Condition Suitability (optional)
+                  </p>
+                </div>
+                <Link
+                  href="/nutrition"
+                  className="text-[11px] font-medium text-light-primary dark:text-dark-primary hover:underline"
+                >
+                  Save defaults in Nutrition
+                </Link>
               </div>
-            ) : null}
+              <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Select any conditions to evaluate whether someone with that condition should eat this food.
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                {MEDICAL_CONDITION_PRESETS.slice(0, 8).map((cond) => {
+                  const active = selectedConditions.some(
+                    (c) => c.toLowerCase() === cond.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={cond}
+                      type="button"
+                      onClick={() => toggleCondition(cond)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                      }`}
+                    >
+                      {cond}
+                    </button>
+                  );
+                })}
+                {selectedConditions
+                  .filter(
+                    (c) =>
+                      !MEDICAL_CONDITION_PRESETS.slice(0, 8).some(
+                        (p) => p.toLowerCase() === c.toLowerCase()
+                      )
+                  )
+                  .map((custom) => (
+                    <span
+                      key={custom}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary"
+                    >
+                      {custom}
+                      <button
+                        type="button"
+                        onClick={() => toggleCondition(custom)}
+                        aria-label={`Remove ${custom}`}
+                        className="cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customConditionInput}
+                  onChange={(e) => setCustomConditionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomCondition();
+                    }
+                  }}
+                  placeholder="Add another condition (e.g. Fatty Liver, Lactose Intolerance)..."
+                  className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomCondition}
+                  className="min-h-[38px] px-3 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1 hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
 
             {/* Quantity & User Context */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -671,7 +848,6 @@ function ScannerWorkflow() {
                     <input
                       id="qty-unit"
                       type="text"
-                      placeholder="items, g, bunch, pack"
                       value={quantityUnit}
                       onChange={(e) => setQuantityUnit(e.target.value)}
                       className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm"
@@ -743,7 +919,6 @@ function ScannerWorkflow() {
                 <input
                   id="storage-conditions"
                   type="text"
-                  placeholder="e.g. Sealed glass container, refrigerated at 4°C"
                   value={storageConditions}
                   onChange={(e) => setStorageConditions(e.target.value)}
                   className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm"
@@ -759,15 +934,15 @@ function ScannerWorkflow() {
               {analyzing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Assessing Condition & Saving to My Food...</span>
+                  <span>Analyzing Freshness, Nutrients & Suitability...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="w-4 h-4" />
+                  <ScanLine className="w-4 h-4" />
                   <span>
                     {existingItem
-                      ? 'Run Assessment & Update History'
-                      : 'Run Assessment & Save to My Food'}
+                      ? 'Run Fast Assessment & Update History'
+                      : 'Run Fast Assessment & Save to My Food'}
                   </span>
                 </>
               )}
@@ -779,11 +954,12 @@ function ScannerWorkflow() {
         <div className="p-4 rounded-2xl bg-warning/10 border border-warning/25 flex items-start gap-3 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
           <ShieldAlert className="w-4 h-4 text-warning shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            <strong>Important:</strong> An ordinary photograph cannot establish
-            food safety or detect invisible bacterial contamination. NutriScan
-            always separates <strong>visible condition</strong>,{' '}
+            <strong>Important:</strong> Visual scans separate{' '}
+            <strong>visible condition</strong>,{' '}
             <strong>estimated freshness</strong>, and{' '}
-            <strong>actual food safety</strong>.
+            <strong>actual food safety</strong>. Nutrient figures and medical
+            suitability notes are informational estimates and never replace
+            medical care.
           </p>
         </div>
       </div>

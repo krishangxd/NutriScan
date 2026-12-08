@@ -85,6 +85,8 @@
         "cannotDetermine": { "type": "array" },
         "storageRecommendation": { "type": "string", "minLength": 1, "maxLength": 500 },
         "caloriesNote": { "type": "string", "maxLength": 160 },
+        "keyNutrients": { "type": "array" },
+        "medicalGuidance": { "type": "array" },
         "contextPurchaseDate": { "type": "string", "maxLength": 32 },
         "contextOpeningDate": { "type": "string", "maxLength": 32 },
         "contextStorageConditions": { "type": "string", "maxLength": 240 },
@@ -96,8 +98,8 @@
         "detectedCategory", "visibleCondition", "abnormalities", "estimatedFreshness",
         "suitabilityStatus", "confidenceScore", "uncertaintyLevel", "uncertaintyNote",
         "canDetermine", "cannotDetermine", "storageRecommendation", "caloriesNote",
-        "contextPurchaseDate", "contextOpeningDate", "contextStorageConditions",
-        "modelVersion", "createdAt"
+        "keyNutrients", "medicalGuidance", "contextPurchaseDate", "contextOpeningDate",
+        "contextStorageConditions", "modelVersion", "createdAt"
       ]
     },
     "SavedRecipe": {
@@ -166,6 +168,7 @@
         "allergies": { "type": "array" },
         "intolerances": { "type": "array" },
         "dietaryPreferences": { "type": "array" },
+        "medicalConditions": { "type": "array" },
         "customRestrictions": { "type": "array" },
         "healthcareGuidanceNote": { "type": "string", "maxLength": 500 },
         "proteinTargetGrams": { "type": "integer" },
@@ -175,8 +178,8 @@
       },
       "required": [
         "ownerId", "enabled", "allergies", "intolerances", "dietaryPreferences",
-        "customRestrictions", "healthcareGuidanceNote", "proteinTargetGrams",
-        "fiberTargetGrams", "createdAt", "updatedAt"
+        "medicalConditions", "customRestrictions", "healthcareGuidanceNote",
+        "proteinTargetGrams", "fiberTargetGrams", "createdAt", "updatedAt"
       ]
     }
   },

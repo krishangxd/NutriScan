@@ -9,9 +9,14 @@ import React, {
   useState,
 } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -73,6 +78,15 @@ interface NutriScanContextValue {
   cookingSessions: NutriCookingSession[];
   theme: 'light' | 'dark';
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<boolean>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    displayName?: string
+  ) => Promise<boolean>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
+  signInAsGuest: () => Promise<boolean>;
+  clearAuthError: () => void;
   signOutUser: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   completeOnboarding: (displayName?: string) => Promise<void>;
@@ -122,6 +136,8 @@ interface NutriScanContextValue {
     cannotDetermine: string[];
     storageRecommendation: string;
     caloriesNote: string;
+    keyNutrients?: string[];
+    medicalGuidance?: string[];
     modelVersion: string;
   }) => Promise<{ foodItem: NutriFoodItem; scan: NutriScanAssessment }>;
   editFoodItem: (
@@ -215,8 +231,19 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      const saved = window.localStorage.getItem('nutriscan_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'light';
+  });
+
   const theme: 'light' | 'dark' =
-    account?.themePreference === 'dark' ? 'dark' : 'light';
+    account?.themePreference ?? localTheme;
 
   useEffect(() => {
     void testFirestoreConnection();
@@ -228,6 +255,11 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('nutriscan_theme', theme);
+    } catch {
+      // Ignore storage errors
     }
   }, [theme]);
 
@@ -287,30 +319,132 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [hydrateWorkspace]);
 
+  const formatFirebaseAuthError = (error: unknown, fallback: string): string => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+
+    switch (code) {
+      case 'auth/popup-closed-by-user':
+        return 'Sign-in popup was closed before completing authentication.';
+      case 'auth/popup-blocked':
+        return 'Your browser blocked the sign-in popup. Please allow popups for this site and try again.';
+      case 'auth/invalid-email':
+        return 'Please enter a valid email address.';
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Incorrect email or password. Please check your details and try again.';
+      case 'auth/email-already-in-use':
+        return 'An account with this email already exists. Switch to Sign In instead.';
+      case 'auth/weak-password':
+        return 'Please choose a password with at least 6 characters.';
+      case 'auth/too-many-requests':
+        return 'Too many attempts. Please wait a moment before trying again.';
+      case 'auth/operation-not-allowed':
+        return 'This sign-in method is not enabled yet in Firebase Authentication. Enable it in Firebase Console → Authentication → Sign-in method.';
+      case 'auth/unauthorized-domain':
+        return 'This domain is not yet authorized in Firebase Authentication. Add nutriscan.brainsmiths.in under Firebase Console → Authentication → Settings → Authorized domains.';
+      default:
+        return error instanceof Error ? error.message : fallback;
+    }
+  };
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleAuthProvider);
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user') {
+      setAuthError(
+        formatFirebaseAuthError(error, 'Google Sign-In failed. Please try again.')
+      );
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<boolean> => {
+      setAuthError(null);
+      try {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+        return true;
+      } catch (error) {
         setAuthError(
-          'Sign-in popup was closed before completing authentication.'
+          formatFirebaseAuthError(error, 'Email sign-in failed. Please try again.')
         );
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          'Your browser blocked the sign-in popup. Please allow popups for this site and try again.'
-        );
-      } else {
-        setAuthError(
-          error instanceof Error
-            ? error.message
-            : 'Google Sign-In failed. Please try again.'
-        );
+        return false;
       }
+    },
+    []
+  );
+
+  const signUpWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      displayName?: string
+    ): Promise<boolean> => {
+      setAuthError(null);
+      try {
+        const credential = await createUserWithEmailAndPassword(
+          auth,
+          email.trim(),
+          password
+        );
+        const cleanName = displayName?.trim();
+        if (cleanName) {
+          await updateProfile(credential.user, { displayName: cleanName });
+        }
+        return true;
+      } catch (error) {
+        setAuthError(
+          formatFirebaseAuthError(
+            error,
+            'Account creation failed. Please try again.'
+          )
+        );
+        return false;
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<boolean> => {
+      setAuthError(null);
+      try {
+        await sendPasswordResetEmail(auth, email.trim());
+        return true;
+      } catch (error) {
+        setAuthError(
+          formatFirebaseAuthError(
+            error,
+            'Could not send password reset email. Please try again.'
+          )
+        );
+        return false;
+      }
+    },
+    []
+  );
+
+  const signInAsGuest = useCallback(async (): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await signInAnonymously(auth);
+      return true;
+    } catch (error) {
+      setAuthError(
+        formatFirebaseAuthError(
+          error,
+          'Guest sign-in failed. Please try another option.'
+        )
+      );
+      return false;
     }
   }, []);
 
@@ -364,8 +498,11 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTheme = useCallback(async () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    await updateSettings({ themePreference: nextTheme });
-  }, [theme, updateSettings]);
+    setLocalTheme(nextTheme);
+    if (firebaseUser && account) {
+      await updateSettings({ themePreference: nextTheme });
+    }
+  }, [theme, firebaseUser, account, updateSettings]);
 
   const addManualFood = useCallback(
     async (input: {
@@ -410,6 +547,8 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       cannotDetermine: string[];
       storageRecommendation: string;
       caloriesNote: string;
+      keyNutrients?: string[];
+      medicalGuidance?: string[];
       modelVersion: string;
     }) => {
       if (!firebaseUser) throw new Error('Please sign in first.');
@@ -665,6 +804,11 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       cookingSessions,
       theme,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      sendPasswordReset,
+      signInAsGuest,
+      clearAuthError,
       signOutUser,
       refreshWorkspace,
       completeOnboarding,
@@ -700,6 +844,11 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       cookingSessions,
       theme,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      sendPasswordReset,
+      signInAsGuest,
+      clearAuthError,
       signOutUser,
       refreshWorkspace,
       completeOnboarding,

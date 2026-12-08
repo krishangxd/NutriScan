@@ -27,27 +27,53 @@ const sourceCodePro = Source_Code_Pro({
   variable: '--font-source-code-pro',
 });
 
+const SITE_URL = 'https://nutriscan.brainsmiths.in';
+const DEFAULT_TITLE = 'NutriScan — Smart Food Analysis & Nutrition';
+const DEFAULT_DESCRIPTION =
+  'Fast visual food scanning, approximate nutrient insights, medical condition suitability guidance, pantry tracking, and personalized Smart Kitchen recipes.';
+
 export const metadata: Metadata = {
-  metadataBase: new URL('https://brainsmiths.in'),
-  title: 'NutriScan — Your Food. Your Health. Your Intelligence.',
-  description:
-    'Intelligent food scanning, personal inventory tracking, waste-aware Smart Kitchen recipes, and optional personalised nutrition guidance.',
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: DEFAULT_TITLE,
+    template: '%s | NutriScan',
+  },
+  description: DEFAULT_DESCRIPTION,
+  applicationName: 'NutriScan',
+  icons: {
+    icon: '/icon.svg',
+    shortcut: '/icon.svg',
+    apple: '/icon.svg',
+  },
   alternates: {
-    canonical: 'https://brainsmiths.in',
+    canonical: SITE_URL,
   },
   openGraph: {
-    title: 'NutriScan — Your Food. Your Health. Your Intelligence.',
-    description:
-      'Intelligent food scanning, personal inventory tracking, waste-aware Smart Kitchen recipes, and optional personalised nutrition guidance.',
-    url: 'https://brainsmiths.in',
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: SITE_URL,
     siteName: 'NutriScan',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'NutriScan — Your Food. Your Health. Your Intelligence.',
-    description:
-      'Intelligent food scanning, personal inventory tracking, waste-aware Smart Kitchen recipes, and optional personalised nutrition guidance.',
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+  },
+};
+
+const JSON_LD = {
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: 'NutriScan',
+  url: SITE_URL,
+  applicationCategory: 'HealthApplication',
+  operatingSystem: 'Web',
+  description: DEFAULT_DESCRIPTION,
+  offers: {
+    '@type': 'Offer',
+    price: '0',
+    priceCurrency: 'USD',
   },
 };
 
@@ -63,9 +89,13 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body
-        className="bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface antialiased min-h-screen"
+        className="bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface antialiased min-h-screen overflow-x-clip"
         suppressHydrationWarning
       >
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }}
+        />
         <ErrorBoundary>
           <NutriScanProvider>
             <AuthGate>{children}</AuthGate>

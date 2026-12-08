@@ -65,19 +65,88 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     font-family: var(--font-instrument-sans), sans-serif;
+    overflow-x: clip;
   }
 
   h1, h2.font-headline, h3.font-headline {
     font-family: var(--font-wix-display), sans-serif;
   }
+
+  img, svg, video, canvas {
+    max-width: 100%;
+  }
+}
+
+@keyframes nutriscan-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+
+.skeleton-block {
+  animation: nutriscan-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .skeleton-block {
+    animation: none;
+  }
 }
 
 @media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 11pt !important;
+    line-height: 1.45 !important;
+  }
+
   .no-print {
     display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  section,
+  article,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    border-color: #cccccc !important;
+  }
+
+  a {
+    color: #111111 !important;
+    text-decoration: none !important;
   }
 }

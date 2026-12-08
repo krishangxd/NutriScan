@@ -1,20 +1,24 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
   Copy,
   Eye,
+  HeartPulse,
   HelpCircle,
   History,
   Loader2,
   Package,
+  Printer,
   ScanLine,
+  Search,
   ShieldAlert,
   ThermometerSnowflake,
   XCircle,
@@ -22,18 +26,32 @@ import {
 import { AppShell } from '@/components/AppShell';
 import { FoodImage } from '@/components/FoodImage';
 import { useNutriScan } from '@/components/NutriScanProvider';
+import { postAiJson } from '@/src/lib/api-client';
 import {
   getFoodItemById,
   getScanAssessmentById,
   listScansForFoodItem,
 } from '@/src/lib/firestore-repository';
 import {
+  MEDICAL_CONDITION_PRESETS,
   formatCategoryLabel,
   formatRelativeDate,
   formatSuitabilityLabel,
+  parseMedicalGuidance,
+  type MedicalConditionGuidance,
   type NutriFoodItem,
   type NutriScanAssessment,
 } from '@/src/lib/types';
+
+function verdictBadgeClasses(verdict: MedicalConditionGuidance['verdict']): string {
+  if (verdict === 'Generally avoid') {
+    return 'bg-light-error-container/80 dark:bg-dark-error-container/80 text-light-on-error-container dark:text-dark-on-error-container';
+  }
+  if (verdict === 'Eat with caution') {
+    return 'bg-warning/15 text-warning';
+  }
+  return 'bg-success/15 text-success';
+}
 
 function AnalysisContent() {
   const searchParams = useSearchParams();
@@ -46,7 +64,17 @@ function AnalysisContent() {
   const [scan, setScan] = useState<NutriScanAssessment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
   const [copiedStorage, setCopiedStorage] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // On-demand medical condition checker
+  const [conditionQuery, setConditionQuery] = useState('');
+  const [checkingCondition, setCheckingCondition] = useState(false);
+  const [conditionError, setConditionError] = useState<string | null>(null);
+  const [extraGuidance, setExtraGuidance] = useState<MedicalConditionGuidance[]>(
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -54,6 +82,7 @@ function AnalysisContent() {
       if (!firebaseUser) return;
       setLoading(true);
       setError(null);
+      setExtraGuidance([]);
 
       try {
         let targetItemId = requestedItemId;
@@ -121,6 +150,19 @@ function AnalysisContent() {
     };
   }, [firebaseUser, foodItems, requestedItemId, requestedScanId]);
 
+  const combinedMedicalGuidance = useMemo(() => {
+    const saved = scan ? parseMedicalGuidance(scan.medicalGuidance || []) : [];
+    const seen = new Set(saved.map((g) => g.condition.toLowerCase()));
+    const merged = [...saved];
+    for (const entry of extraGuidance) {
+      if (!seen.has(entry.condition.toLowerCase())) {
+        seen.add(entry.condition.toLowerCase());
+        merged.unshift(entry);
+      }
+    }
+    return merged;
+  }, [scan, extraGuidance]);
+
   const handleCopyStorage = async () => {
     if (!scan) return;
     try {
@@ -128,16 +170,95 @@ function AnalysisContent() {
       setCopiedStorage(true);
       setTimeout(() => setCopiedStorage(false), 2000);
     } catch {
-      // Clipboard may be restricted inside iframes
+      // Clipboard may be restricted
+    }
+  };
+
+  const handleCopySummary = async () => {
+    if (!scan) return;
+    const nutrientsText =
+      scan.keyNutrients.length > 0
+        ? `Approximate Nutrients:\n- ${scan.keyNutrients.join('\n- ')}`
+        : scan.caloriesNote
+          ? `Energy: ${scan.caloriesNote}`
+          : '';
+    const medicalText =
+      combinedMedicalGuidance.length > 0
+        ? `Medical Condition Suitability:\n${combinedMedicalGuidance
+            .map((m) => `- ${m.condition}: ${m.verdict} — ${m.reason}`)
+            .join('\n')}`
+        : '';
+
+    const fullText = [
+      `NutriScan Report: ${scan.detectedName}`,
+      `Freshness Estimate: ${scan.estimatedFreshness} (${scan.confidenceScore}% confidence)`,
+      `Visible Condition: ${scan.visibleCondition}`,
+      nutrientsText,
+      medicalText,
+      `Storage Tip: ${scan.storageRecommendation}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      // Clipboard may be restricted
+    }
+  };
+
+  const handleCheckMedicalCondition = async (conditionName: string) => {
+    const clean = conditionName.trim();
+    if (!scan || !clean) {
+      setConditionError('Enter a medical condition to check.');
+      return;
+    }
+
+    setCheckingCondition(true);
+    setConditionError(null);
+    try {
+      const res = await postAiJson<{ guidance: MedicalConditionGuidance }>(
+        '/api/assessments/medical-check',
+        {
+          foodName: scan.detectedName,
+          foodCategory: scan.detectedCategory,
+          condition: clean,
+          keyNutrients: scan.keyNutrients,
+        }
+      );
+      setExtraGuidance((prev) => [
+        res.guidance,
+        ...prev.filter(
+          (g) => g.condition.toLowerCase() !== res.guidance.condition.toLowerCase()
+        ),
+      ]);
+      setConditionQuery('');
+    } catch (err) {
+      setConditionError(
+        err instanceof Error
+          ? err.message
+          : 'Could not evaluate this medical condition right now.'
+      );
+    } finally {
+      setCheckingCondition(false);
     }
   };
 
   if (loading) {
     return (
       <AppShell>
-        <div className="flex items-center justify-center py-24 text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Loading food condition assessment...</span>
+        <div className="max-w-4xl mx-auto space-y-5 py-6">
+          <div className="h-10 w-64 rounded-xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-5 h-72 rounded-3xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+            <div className="lg:col-span-7 space-y-4">
+              <div className="h-24 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+              <div className="h-44 rounded-3xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+              <div className="h-44 rounded-3xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+            </div>
+          </div>
         </div>
       </AppShell>
     );
@@ -155,7 +276,7 @@ function AnalysisContent() {
           </h1>
           <p className="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
             {error ||
-              'Scan a food item first to inspect its visible condition, freshness estimate, and uncertainty.'}
+              'Scan a food item first to inspect its visible condition, approximate nutrients, and medical condition suitability.'}
           </p>
           <Link
             href="/scanner"
@@ -191,51 +312,74 @@ function AnalysisContent() {
               'No concerning surface abnormalities were detected in this photograph. Still verify smell and storage history before eating.',
           };
 
+  const scannedDateFormatted = new Date(scan.createdAt).toLocaleDateString(
+    undefined,
+    { year: 'numeric', month: 'short', day: 'numeric' }
+  );
+
   return (
     <AppShell>
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href={`/my-food/${item.id}`}
-              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition"
+              className="w-10 h-10 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition shrink-0 no-print"
               aria-label="Open food details"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-light-secondary dark:text-dark-secondary">
-                Food Condition Assessment · {formatRelativeDate(scan.createdAt)}
+                Food Report · Scanned {scannedDateFormatted} ({formatRelativeDate(scan.createdAt)})
               </p>
-              <h1 className="font-headline text-2xl sm:text-3xl font-bold">
+              <h1 className="font-headline text-2xl sm:text-3xl font-bold truncate">
                 {scan.detectedName}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <button
+              type="button"
+              onClick={() => void handleCopySummary()}
+              className="min-h-[40px] px-3 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+            >
+              {copiedSummary ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-success" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Report</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="min-h-[40px] px-3 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print</span>
+            </button>
             <Link
               href={`/scanner?rescanItemId=${encodeURIComponent(item.id)}`}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 transition"
             >
               <ScanLine className="w-3.5 h-3.5" />
-              <span>Rescan Item</span>
-            </Link>
-            <Link
-              href={`/my-food/${item.id}`}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Package className="w-3.5 h-3.5" />
-              <span>Open in My Food</span>
+              <span>Rescan</span>
             </Link>
           </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Column: Photo + Context Summary */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="rounded-3xl overflow-hidden border border-light-outline-variant/45 dark:border-dark-outline-variant/45 bg-light-surface-container-lowest dark:bg-dark-surface-container-low">
+          {/* Left Column: Photo, Nutrients Summary & Saved Record */}
+          <div className="lg:col-span-5 space-y-4 min-w-0">
+            <div className="rounded-3xl overflow-hidden border border-light-outline-variant/45 dark:border-dark-outline-variant/45 bg-light-surface-container-lowest dark:bg-dark-surface-container-low print-avoid-break">
               <FoodImage
                 photoId={scan.photoId || item.photoId}
                 alt={scan.detectedName}
@@ -254,8 +398,58 @@ function AnalysisContent() {
               </div>
             </div>
 
+            {/* Approximate Nutrients Breakdown */}
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3 print-avoid-break">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                  <h2 className="font-headline font-semibold text-base">
+                    Approximate Nutrients
+                  </h2>
+                </div>
+                <span className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Per serving est.
+                </span>
+              </div>
+
+              {scan.keyNutrients && scan.keyNutrients.length > 0 ? (
+                <dl className="divide-y divide-light-outline-variant/30 dark:divide-dark-outline-variant/30 text-xs">
+                  {scan.keyNutrients.map((line, index) => {
+                    const sepIdx = line.indexOf(':');
+                    const label =
+                      sepIdx > 0 ? line.slice(0, sepIdx).trim() : null;
+                    const value =
+                      sepIdx > 0 ? line.slice(sepIdx + 1).trim() : line;
+                    return (
+                      <div
+                        key={`${line}-${index}`}
+                        className="py-2 flex items-baseline justify-between gap-3"
+                      >
+                        <dt className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {label || 'Nutrient'}
+                        </dt>
+                        <dd className="font-mono font-semibold text-right tabular-nums">
+                          {value}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              ) : (
+                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                  {scan.caloriesNote ||
+                    'Rescan this food to generate a detailed approximate nutrient profile.'}
+                </p>
+              )}
+
+              <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant pt-1">
+                Values are visual approximations based on standard portion sizes
+                and are not laboratory measurements.
+              </p>
+            </section>
+
             {/* Saved Record Summary */}
-            <div className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3">
+            <div className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3 print-avoid-break">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-success text-sm font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
@@ -302,27 +496,152 @@ function AnalysisContent() {
                 ) : null}
               </dl>
 
-              <Link
-                href={`/my-food/${item.id}`}
-                className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition"
-              >
-                <History className="w-3.5 h-3.5" />
-                <span>View Full Scan History & Edit Item</span>
-              </Link>
+              <div className="flex flex-wrap gap-2 no-print">
+                <Link
+                  href={`/my-food/${item.id}`}
+                  className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>History & Edit</span>
+                </Link>
+                <Link
+                  href="/kitchen"
+                  className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-light-surface-container dark:bg-dark-surface-container text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition"
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  <span>Smart Kitchen</span>
+                </Link>
+              </div>
             </div>
           </div>
 
-          {/* Right Column: Explicit 3-Way Separation */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className={`p-4 rounded-2xl border ${suitabilityBanner.bg}`}>
+          {/* Right Column: Suitability, Medical Condition Checks & 3-Way Separation */}
+          <div className="lg:col-span-7 space-y-4 min-w-0">
+            <div className={`p-4 rounded-2xl border ${suitabilityBanner.bg} print-avoid-break`}>
               <p className="font-semibold text-sm">{suitabilityBanner.label}</p>
               <p className="text-xs mt-1 opacity-90 leading-relaxed">
                 {suitabilityBanner.detail}
               </p>
             </div>
 
+            {/* Medical Condition Suitability Section */}
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-4 print-avoid-break">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary" />
+                  <h2 className="font-headline font-semibold text-base">
+                    Medical Condition Suitability
+                  </h2>
+                </div>
+                <Link
+                  href="/nutrition"
+                  className="text-xs font-medium text-light-primary dark:text-dark-primary hover:underline no-print"
+                >
+                  Edit saved conditions
+                </Link>
+              </div>
+
+              {combinedMedicalGuidance.length > 0 ? (
+                <div className="divide-y divide-light-outline-variant/35 dark:divide-dark-outline-variant/35">
+                  {combinedMedicalGuidance.map((entry) => (
+                    <div
+                      key={entry.condition}
+                      className="py-3 first:pt-0 last:pb-0 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-sm">
+                          {entry.condition}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${verdictBadgeClasses(
+                            entry.verdict
+                          )}`}
+                        >
+                          {entry.verdict}
+                        </span>
+                      </div>
+                      <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                        {entry.reason}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Check any medical condition below to see whether someone with
+                  that condition should generally eat or limit{' '}
+                  <strong>{scan.detectedName}</strong>.
+                </p>
+              )}
+
+              {/* Instant On-Demand Medical Condition Check */}
+              <div className="pt-3 border-t border-light-outline-variant/35 dark:border-dark-outline-variant/35 space-y-2.5 no-print">
+                <p className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Check another medical condition for {scan.detectedName}
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {MEDICAL_CONDITION_PRESETS.slice(0, 6).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={checkingCondition}
+                      onClick={() => void handleCheckMedicalCondition(preset)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-secondary-container dark:hover:bg-dark-secondary-container transition cursor-pointer disabled:opacity-50"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleCheckMedicalCondition(conditionQuery);
+                  }}
+                  className="flex gap-2"
+                >
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={conditionQuery}
+                      onChange={(e) => setConditionQuery(e.target.value)}
+                      placeholder="Type any condition (e.g. Diabetes, GERD, Kidney stones)..."
+                      aria-label="Medical condition to check"
+                      className="w-full min-h-[40px] pl-9 pr-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={checkingCondition || !conditionQuery.trim()}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 transition cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {checkingCondition ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : null}
+                    <span>Check</span>
+                  </button>
+                </form>
+
+                {conditionError ? (
+                  <p
+                    role="alert"
+                    className="text-xs text-light-error dark:text-dark-error"
+                  >
+                    {conditionError}
+                  </p>
+                ) : null}
+
+                <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Informational guidance only — not medical diagnosis or
+                  prescription. Always consult your clinician or dietitian.
+                </p>
+              </div>
+            </section>
+
             {/* 1. Visible Condition */}
-            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3">
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3 print-avoid-break">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Eye className="w-4 h-4 text-light-primary dark:text-dark-primary" />
@@ -366,8 +685,8 @@ function AnalysisContent() {
             </section>
 
             {/* 2. Estimated Freshness */}
-            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3 print-avoid-break">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-headline font-semibold text-base">
                   2. Estimated Freshness
                 </h2>
@@ -385,7 +704,7 @@ function AnalysisContent() {
                   <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     Confidence ({scan.uncertaintyLevel} uncertainty)
                   </span>
-                  <span className="font-mono font-semibold">
+                  <span className="font-mono font-semibold tabular-nums">
                     {scan.confidenceScore}%
                   </span>
                 </div>
@@ -402,7 +721,7 @@ function AnalysisContent() {
             </section>
 
             {/* Storage Recommendation */}
-            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-2.5">
+            <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-2.5 print-avoid-break">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ThermometerSnowflake className="w-4 h-4 text-light-primary dark:text-dark-primary" />
@@ -413,7 +732,7 @@ function AnalysisContent() {
                 <button
                   type="button"
                   onClick={() => void handleCopyStorage()}
-                  className="text-xs font-medium text-light-primary dark:text-dark-primary inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  className="text-xs font-medium text-light-primary dark:text-dark-primary inline-flex items-center gap-1 hover:underline cursor-pointer no-print"
                 >
                   {copiedStorage ? (
                     <>
@@ -434,7 +753,7 @@ function AnalysisContent() {
             </section>
 
             {/* 3. Actual Food Safety & Model Capabilities */}
-            <section className="rounded-3xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-4">
+            <section className="rounded-3xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-4 print-avoid-break">
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="w-5 h-5 text-warning shrink-0 mt-0.5" />
                 <div>

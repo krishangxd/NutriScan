@@ -40,6 +40,7 @@ function MyFoodContent() {
   const [addOpen, setAddOpen] = useState(searchParams.get('add') === 'true');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Manual Add Form state
   const [name, setName] = useState('');
@@ -93,6 +94,7 @@ function MyFoodContent() {
         storageLocation,
         storageConditions: storageConditions.trim(),
       });
+      const savedName = name.trim();
       setName('');
       setQuantityAmount('1');
       setQuantityUnit('item');
@@ -100,6 +102,8 @@ function MyFoodContent() {
       setOpeningDate('');
       setStorageConditions('');
       setAddOpen(false);
+      setStatusNotice(`Added "${savedName}" to My Food.`);
+      setTimeout(() => setStatusNotice(null), 3000);
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : 'Unable to save food item.'
@@ -107,6 +111,21 @@ function MyFoodContent() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleQuickStatus = async (
+    item: (typeof foodItems)[number],
+    nextStatus: ConsumptionStatus
+  ) => {
+    await setFoodItemStatus(item, nextStatus);
+    const label =
+      nextStatus === 'consumed'
+        ? 'marked as consumed'
+        : nextStatus === 'discarded'
+          ? 'marked as discarded'
+          : 'restored to active';
+    setStatusNotice(`"${item.name}" ${label}.`);
+    setTimeout(() => setStatusNotice(null), 2600);
   };
 
   return (
@@ -145,6 +164,15 @@ function MyFoodContent() {
             </Link>
           </div>
         </div>
+
+        {statusNotice ? (
+          <div
+            role="status"
+            className="p-3 rounded-xl bg-success/12 border border-success/30 text-success text-xs font-medium"
+          >
+            {statusNotice}
+          </div>
+        ) : null}
 
         {/* Status Tabs + Search */}
         <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
@@ -290,20 +318,16 @@ function MyFoodContent() {
                         <>
                           <button
                             type="button"
-                            onClick={() =>
-                              void setFoodItemStatus(item, 'consumed')
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-success/12 text-success font-semibold inline-flex items-center gap-1 hover:bg-success/20 cursor-pointer"
+                            onClick={() => void handleQuickStatus(item, 'consumed')}
+                            className="px-2.5 py-1.5 rounded-lg bg-success/12 text-success font-semibold inline-flex items-center gap-1 hover:bg-success/20 transition cursor-pointer"
                           >
                             <Check className="w-3.5 h-3.5" />
                             <span>Consumed</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              void setFoodItemStatus(item, 'discarded')
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error font-medium inline-flex items-center gap-1 cursor-pointer"
+                            onClick={() => void handleQuickStatus(item, 'discarded')}
+                            className="px-2.5 py-1.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error font-medium inline-flex items-center gap-1 transition cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Discard</span>
@@ -312,8 +336,8 @@ function MyFoodContent() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => void setFoodItemStatus(item, 'active')}
-                          className="px-2.5 py-1.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-semibold cursor-pointer"
+                          onClick={() => void handleQuickStatus(item, 'active')}
+                          className="px-2.5 py-1.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-semibold hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition cursor-pointer"
                         >
                           Restore to Active
                         </button>
@@ -555,7 +579,7 @@ function MyFoodContent() {
             </div>
 
             {formError ? (
-              <p className="text-xs text-light-error dark:text-dark-error">
+              <p role="alert" className="text-xs text-light-error dark:text-dark-error">
                 {formError}
               </p>
             ) : null}

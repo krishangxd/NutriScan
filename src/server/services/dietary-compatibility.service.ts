@@ -9,6 +9,7 @@ export interface NutritionProfileInput {
   allergies: string[];
   intolerances: string[];
   dietaryPreferences: string[];
+  medicalConditions?: string[];
   customRestrictions: string[];
   healthcareGuidanceNote?: string | null;
 }
@@ -138,6 +139,44 @@ const MEAT_TERMS = [
   'steak',
   'duck',
   'prosciutto',
+  'mutton',
+];
+
+const HIGH_PURINE_TERMS = [
+  'liver',
+  'kidney',
+  'anchovy',
+  'sardine',
+  'mackerel',
+  'herring',
+  'mussel',
+  'scallop',
+  'shrimp',
+  'prawn',
+  'crab',
+  'bacon',
+];
+
+const HIGH_SUGAR_TERMS = [
+  'white sugar',
+  'brown sugar',
+  'corn syrup',
+  'frosting',
+  'caramel',
+  'candy',
+  'sweetened condensed',
+  'cake',
+  'donut',
+];
+
+const REFLUX_TRIGGER_TERMS = [
+  'habanero',
+  'ghost pepper',
+  'cayenne',
+  'hot sauce',
+  'chili oil',
+  'deep-fried',
+  'deep fried',
 ];
 
 const ANIMAL_PRODUCT_TERMS = [
@@ -162,7 +201,7 @@ function matchTerms(haystack: string, key: string): string | null {
   return null;
 }
 
-// Service 7: Independent Deterministic Dietary Compatibility Service
+// Service 7: Independent Deterministic Dietary & Medical Condition Compatibility Service
 export class RuleBasedDietaryCompatibilityService
   implements IDietaryCompatibilityService
 {
@@ -174,6 +213,24 @@ export class RuleBasedDietaryCompatibilityService
   }): { isSafeToRecommend: boolean; warnings: CompatibilityWarning[] } {
     const warnings: CompatibilityWarning[] = [];
 
+    const hasConditions =
+      Array.isArray(input.profile.medicalConditions) &&
+      input.profile.medicalConditions.length > 0;
+    const hasPreferences = input.profile.dietaryPreferences.length > 0;
+    const hasAllergies = input.profile.allergies.length > 0;
+    const hasIntolerances = input.profile.intolerances.length > 0;
+    const hasRestrictions = input.profile.customRestrictions.length > 0;
+
+    if (
+      !input.profile.enabled &&
+      !hasConditions &&
+      !hasAllergies &&
+      !hasPreferences
+    ) {
+      return { isSafeToRecommend: true, warnings };
+    }
+
+    // Only enforce when profile is enabled
     if (!input.profile.enabled) {
       return { isSafeToRecommend: true, warnings };
     }
@@ -196,46 +253,49 @@ export class RuleBasedDietaryCompatibilityService
           severity: 'block',
           category: 'allergen',
           label: `Allergen detected: ${allergen}`,
-          detail: `Ingredient list references "${hit}", which conflicts with your declared ${allergen} allergy. Exclude or substitute before cooking.`,
+          detail: `Ingredient list references "${hit}", which conflicts with your declared ${allergen} allergy.`,
         });
       }
     }
 
-    // Always append a cross-contact notice when user has declared allergies
-    if (input.profile.allergies.length > 0 && !blocked) {
+    if (hasAllergies && !blocked) {
       warnings.push({
         severity: 'info',
         category: 'cross_contact',
         label: 'Cross-contact verification',
-        detail: `No direct ${input.profile.allergies.join(', ')} listed. Always verify packaged sauce, spice, and grain labels for shared-facility cross-contact warnings.`,
+        detail: `No direct ${input.profile.allergies.join(', ')} listed. Always verify packaged labels for shared-facility cross-contact warnings.`,
       });
     }
 
-    // 2. Intolerance Checks
-    for (const intolerance of input.profile.intolerances) {
-      const hit = matchTerms(haystack, intolerance);
-      if (hit) {
-        warnings.push({
-          severity: 'warning',
-          category: 'intolerance',
-          label: `Intolerance note: ${intolerance}`,
-          detail: `Contains "${hit}", which may conflict with your ${intolerance} intolerance. Use Substitute Ingredients if needed.`,
-        });
+    // 2. Strict Intolerance Checks
+    if (hasIntolerances) {
+      for (const intolerance of input.profile.intolerances) {
+        const hit = matchTerms(haystack, intolerance);
+        if (hit) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'intolerance',
+            label: `Intolerance conflict: ${intolerance}`,
+            detail: `Contains "${hit}", which conflicts with your ${intolerance} intolerance.`,
+          });
+        }
       }
     }
 
-    // 3. Dietary Preference Checks
+    // 3. Strict Dietary Preference Enforcement (only recommend matching recipes)
     const prefsLower = input.profile.dietaryPreferences.map((p) =>
       p.toLowerCase()
     );
     if (prefsLower.includes('vegan')) {
       const hit = ANIMAL_PRODUCT_TERMS.find((t) => haystack.includes(t));
       if (hit) {
+        blocked = true;
         warnings.push({
-          severity: 'warning',
+          severity: 'block',
           category: 'preference',
           label: 'Non-vegan ingredient',
-          detail: `Contains "${hit}", which may not align with a vegan preference.`,
+          detail: `Contains "${hit}", excluded by your Vegan preference.`,
         });
       }
     } else if (prefsLower.includes('vegetarian')) {
@@ -245,30 +305,148 @@ export class RuleBasedDietaryCompatibilityService
         ...ALLERGEN_SYNONYMS.shellfish,
       ].find((t) => haystack.includes(t));
       if (hit) {
+        blocked = true;
         warnings.push({
-          severity: 'warning',
+          severity: 'block',
           category: 'preference',
           label: 'Non-vegetarian ingredient',
-          detail: `Contains "${hit}", which may not align with a vegetarian preference.`,
+          detail: `Contains "${hit}", excluded by your Vegetarian preference.`,
+        });
+      }
+    } else if (prefsLower.includes('pescatarian')) {
+      const hit = MEAT_TERMS.find((t) => haystack.includes(t));
+      if (hit) {
+        blocked = true;
+        warnings.push({
+          severity: 'block',
+          category: 'preference',
+          label: 'Non-pescatarian ingredient',
+          detail: `Contains "${hit}", excluded by your Pescatarian preference.`,
         });
       }
     }
 
-    // 4. User-provided restrictions (non-diagnostic checks)
-    const restrictionsLower = input.profile.customRestrictions.map((r) =>
-      r.toLowerCase()
+    // 4. Strict Medical Condition Guardrails
+    const conditionsLower = (input.profile.medicalConditions ?? []).map((c) =>
+      c.toLowerCase()
     );
-    if (
-      restrictionsLower.some((r) => r.includes('sodium')) &&
-      typeof input.nutrition.sodiumMg === 'number' &&
-      input.nutrition.sodiumMg > 650
-    ) {
-      warnings.push({
-        severity: 'warning',
-        category: 'restriction',
-        label: 'Higher estimated sodium',
-        detail: `Estimated ~${input.nutrition.sodiumMg} mg sodium per serving. Consider low-sodium seasonings or reducing added salt.`,
-      });
+    for (const cond of conditionsLower) {
+      if (cond.includes('celiac')) {
+        const hit = matchTerms(haystack, 'gluten');
+        if (hit) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'Celiac Disease conflict',
+            detail: `Contains "${hit}" (gluten), strictly excluded for Celiac Disease.`,
+          });
+        }
+      }
+
+      if (cond.includes('diabetes') || cond.includes('pcos') || cond.includes('insulin')) {
+        const sugarHit = HIGH_SUGAR_TERMS.find((t) => haystack.includes(t));
+        if (sugarHit) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'Blood-sugar conflict',
+            detail: `Contains "${sugarHit}", excluded to align with glycemic management.`,
+          });
+        } else if (input.nutrition.carbsGrams > 65 && input.nutrition.fiberGrams < 5) {
+          warnings.push({
+            severity: 'warning',
+            category: 'medical_condition',
+            label: 'Monitor glycemic portion',
+            detail: `Estimated ${input.nutrition.carbsGrams}g carbs with ${input.nutrition.fiberGrams}g fiber. Consider a smaller portion or extra leafy greens.`,
+          });
+        }
+      }
+
+      if (cond.includes('hypertension') || cond.includes('high bp') || cond.includes('heart')) {
+        if (typeof input.nutrition.sodiumMg === 'number' && input.nutrition.sodiumMg > 700) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'High sodium excluded',
+            detail: `Estimated ~${input.nutrition.sodiumMg}mg sodium exceeds low-sodium guidance for blood pressure/heart care.`,
+          });
+        } else if (typeof input.nutrition.sodiumMg === 'number' && input.nutrition.sodiumMg > 500) {
+          warnings.push({
+            severity: 'warning',
+            category: 'medical_condition',
+            label: 'Watch added salt',
+            detail: `Estimated ~${input.nutrition.sodiumMg}mg sodium per serving. Use herbs or lemon instead of extra salt.`,
+          });
+        }
+      }
+
+      if (cond.includes('gout') || cond.includes('uric')) {
+        const purineHit = HIGH_PURINE_TERMS.find((t) => haystack.includes(t));
+        if (purineHit) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'High-purine ingredient excluded',
+            detail: `Contains "${purineHit}", excluded for Gout / high uric acid management.`,
+          });
+        }
+      }
+
+      if (cond.includes('kidney') || cond.includes('ckd')) {
+        if (typeof input.nutrition.sodiumMg === 'number' && input.nutrition.sodiumMg > 600) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'Kidney-friendly sodium limit',
+            detail: `Estimated ~${input.nutrition.sodiumMg}mg sodium is too high for kidney-conscious guidance.`,
+          });
+        } else {
+          warnings.push({
+            severity: 'info',
+            category: 'medical_condition',
+            label: 'Kidney care reminder',
+            detail: 'Verify potassium and phosphorus portions against your nephrology dietitian plan.',
+          });
+        }
+      }
+
+      if (cond.includes('gerd') || cond.includes('reflux')) {
+        const refluxHit = REFLUX_TRIGGER_TERMS.find((t) => haystack.includes(t));
+        if (refluxHit) {
+          blocked = true;
+          warnings.push({
+            severity: 'block',
+            category: 'medical_condition',
+            label: 'Acid reflux trigger excluded',
+            detail: `Contains "${refluxHit}", excluded for GERD / acid reflux comfort.`,
+          });
+        }
+      }
+    }
+
+    // 5. Custom restrictions
+    if (hasRestrictions) {
+      const restrictionsLower = input.profile.customRestrictions.map((r) =>
+        r.toLowerCase()
+      );
+      if (
+        restrictionsLower.some((r) => r.includes('sodium')) &&
+        typeof input.nutrition.sodiumMg === 'number' &&
+        input.nutrition.sodiumMg > 650
+      ) {
+        blocked = true;
+        warnings.push({
+          severity: 'block',
+          category: 'restriction',
+          label: 'Higher estimated sodium',
+          detail: `Estimated ~${input.nutrition.sodiumMg}mg sodium conflicts with your low-sodium restriction.`,
+        });
+      }
     }
 
     return {

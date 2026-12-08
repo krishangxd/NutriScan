@@ -82,9 +82,9 @@ export default function HomePage() {
                 Welcome back, {firstName}.
               </h1>
               <p className="text-sm sm:text-base opacity-85 max-w-lg leading-relaxed">
-                Scan an item to assess visible condition and freshness, keep
-                your kitchen inventory organized, and cook smarter meals with
-                what you already own.
+                Scan a food photo for fast freshness estimates, approximate
+                nutrients, and medical condition suitability — then cook recipes
+                strictly matched to your kitchen and dietary profile.
               </p>
             </div>
 
@@ -227,8 +227,8 @@ export default function HomePage() {
                 </h2>
                 <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
                   {nutritionProfile?.enabled
-                    ? `Active profile · ${nutritionProfile.allergies.length} allergen guard(s) enabled.`
-                    : 'Optional dietary preferences, allergen exclusions, and macro targets.'}
+                    ? `Active profile · ${nutritionProfile.medicalConditions.length} condition(s) · ${nutritionProfile.allergies.length} allergen guard(s).`
+                    : 'Set dietary preferences, allergies, and medical conditions for scans and recipes.'}
                 </p>
               </div>
             </div>
@@ -257,7 +257,23 @@ export default function HomePage() {
             </Link>
           </div>
 
-          {recentScannedItems.length === 0 ? (
+          {dataLoading && foodItems.length === 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4" aria-busy="true">
+              {[1, 2].map((n) => (
+                <div
+                  key={n}
+                  className="p-4 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 flex items-center gap-4"
+                >
+                  <div className="w-20 h-20 rounded-xl bg-light-surface-container dark:bg-dark-surface-container skeleton-block shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-1/2 rounded bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                    <div className="h-3 w-full rounded bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                    <div className="h-3 w-2/3 rounded bg-light-surface-container dark:bg-dark-surface-container skeleton-block" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : recentScannedItems.length === 0 ? (
             <div className="rounded-3xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-outline-variant dark:border-dark-outline-variant p-8 sm:p-10 text-center space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-primary flex items-center justify-center mx-auto border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
                 <ScanLine className="w-6 h-6" />

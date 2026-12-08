@@ -26,6 +26,7 @@ const RecommendRequestSchema = z.object({
       allergies: z.array(z.string().max(60)).max(25),
       intolerances: z.array(z.string().max(60)).max(25),
       dietaryPreferences: z.array(z.string().max(60)).max(15),
+      medicalConditions: z.array(z.string().max(60)).max(20).optional(),
       customRestrictions: z.array(z.string().max(80)).max(20),
       healthcareGuidanceNote: z.string().max(500).optional(),
     })
@@ -65,14 +66,20 @@ export async function POST(req: NextRequest) {
         latestSuitability: item.latestSuitability,
       }));
 
-    const profile = nutritionProfile ?? {
-      enabled: false,
-      allergies: [],
-      intolerances: [],
-      dietaryPreferences: [],
-      customRestrictions: [],
-      healthcareGuidanceNote: '',
-    };
+    const profile = nutritionProfile
+      ? {
+          ...nutritionProfile,
+          medicalConditions: nutritionProfile.medicalConditions ?? [],
+        }
+      : {
+          enabled: false,
+          allergies: [],
+          intolerances: [],
+          dietaryPreferences: [],
+          medicalConditions: [],
+          customRestrictions: [],
+          healthcareGuidanceNote: '',
+        };
 
     const candidates = await recipeIntelligenceService.recommendRecipes({
       inventory: suitableInventory,
