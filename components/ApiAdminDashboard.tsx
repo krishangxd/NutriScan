@@ -68,6 +68,7 @@ interface AdminOverviewResponse {
   dashboardPath: string;
   authMode: 'env' | 'claimed' | 'unclaimed';
   claimedAt: string | null;
+  aiBaseUrl?: string;
   geminiConfigured: boolean;
   primaryModel: string;
   fallbackModel: string;
@@ -121,7 +122,7 @@ function generateStrongAdminKey(): string {
 }
 
 export function ApiAdminDashboard() {
-  const { theme, toggleTheme } = useNutriScan();
+  const { toggleTheme } = useNutriScan();
 
   // Strictly in-memory admin key (never persisted to localStorage/sessionStorage)
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -497,18 +498,11 @@ export function ApiAdminDashboard() {
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={
-                theme === 'dark'
-                  ? 'Switch to light theme'
-                  : 'Switch to dark theme'
-              }
+              aria-label="Toggle color theme"
               className="p-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
             >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Moon className="w-4 h-4" aria-hidden="true" />
-              )}
+              <Sun className="w-4 h-4 hidden dark:block" aria-hidden="true" />
+              <Moon className="w-4 h-4 block dark:hidden" aria-hidden="true" />
             </button>
 
             {activeKey && (
@@ -545,7 +539,7 @@ export function ApiAdminDashboard() {
           <div className="max-w-md mx-auto mt-12 p-8 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-center">
             <Loader2 className="w-6 h-6 animate-spin mx-auto mb-3 text-light-primary dark:text-dark-primary" />
             <p className="text-sm font-medium">
-              Connecting to internal Python backend (port 8000)…
+              Connecting to internal Python backend…
             </p>
           </div>
         ) : statusError ? (
@@ -589,7 +583,7 @@ export function ApiAdminDashboard() {
                   </h1>
                   <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 font-mono">
                     {serverStatus?.runtime || 'python3'} · internal :
-                    {serverStatus?.port || 8000} → /api
+                    {serverStatus?.port || 8001} → /api
                   </p>
                 </div>
               </div>
@@ -774,8 +768,8 @@ export function ApiAdminDashboard() {
                   </button>
 
                   <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Verified strictly on the Python server (port{' '}
-                    {serverStatus?.port || 8000}). Keys are held in memory only
+                    Verified strictly on the Python server (internal port{' '}
+                    {serverStatus?.port || 8001}). Keys are held in memory only
                     and cleared when you lock or leave this page.
                   </p>
                 </form>
@@ -898,7 +892,11 @@ export function ApiAdminDashboard() {
                     Backend Controls
                   </h2>
                   <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Primary model:{' '}
+                    Gateway:{' '}
+                    <code className="font-mono">
+                      {overview.aiBaseUrl || 'https://api.apinex.bond/v1'}
+                    </code>{' '}
+                    · Primary model:{' '}
                     <code className="font-mono">{overview.primaryModel}</code> ·
                     Fallback:{' '}
                     <code className="font-mono">{overview.fallbackModel}</code>{' '}

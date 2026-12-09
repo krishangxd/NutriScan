@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   createUserWithEmailAndPassword,
@@ -213,6 +214,45 @@ interface NutriScanContextValue {
   deleteAccountPermanently: () => Promise<{ authAccountDeleted: boolean }>;
 }
 
+const THEME_STORAGE_KEY = 'nutriscan_theme';
+const themeListeners = new Set<() => void>();
+
+function readStoredTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark'
+      ? 'dark'
+      : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function writeStoredTheme(next: 'light' | 'dark') {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage access errors
+  }
+  themeListeners.forEach((listener) => listener());
+}
+
+function subscribeThemeStore(callback: () => void) {
+  themeListeners.add(callback);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === THEME_STORAGE_KEY) callback();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    themeListeners.delete(callback);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
 const NutriScanContext = createContext<NutriScanContextValue | null>(null);
 
 export function NutriScanProvider({ children }: { children: React.ReactNode }) {
@@ -234,16 +274,11 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window === 'undefined') return 'light';
-    try {
-      const saved = window.localStorage.getItem('nutriscan_theme');
-      if (saved === 'dark' || saved === 'light') return saved;
-    } catch {
-      // Ignore storage access errors
-    }
-    return 'light';
-  });
+  const localTheme = useSyncExternalStore<'light' | 'dark'>(
+    subscribeThemeStore,
+    readStoredTheme,
+    () => 'light'
+  );
 
   const theme: 'light' | 'dark' =
     account?.themePreference ?? localTheme;
@@ -260,7 +295,7 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       root.classList.remove('dark');
     }
     try {
-      window.localStorage.setItem('nutriscan_theme', theme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage errors
     }
@@ -501,7 +536,7 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTheme = useCallback(async () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setLocalTheme(nextTheme);
+    writeStoredTheme(nextTheme);
     if (firebaseUser && account) {
       await updateSettings({ themePreference: nextTheme });
     }

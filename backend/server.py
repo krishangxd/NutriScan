@@ -35,6 +35,8 @@ from backend.gemini_client import (  # noqa: E402
     NUTRISCAN_AI_MODEL,
     NUTRISCAN_FALLBACK_MODEL,
     GeminiServiceError,
+    get_ai_base_url,
+    is_ai_key_configured,
 )
 from backend.services.admin_auth import (  # noqa: E402
     AdminAuthManager,
@@ -55,8 +57,8 @@ from backend.services.recipe_intelligence import (  # noqa: E402
 )
 
 HOST = os.environ.get("PYTHON_BACKEND_HOST", "127.0.0.1")
-PORT = int(os.environ.get("PYTHON_BACKEND_PORT", "8000"))
-MAX_CONCURRENCY = max(8, min(256, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "64"))))
+PORT = int(os.environ.get("PYTHON_BACKEND_PORT", "8001"))
+MAX_CONCURRENCY = max(16, min(512, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "128"))))
 MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB cap
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
@@ -174,9 +176,46 @@ class TTLCache:
             }
 
 
+class SingleFlight:
+    """Coalesces identical concurrent requests so N simultaneous callers share 1 upstream AI call."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight: dict[str, dict[str, Any]] = {}
+
+    def do(self, key: str, fn: Any) -> Any:
+        with self._lock:
+            flight = self._inflight.get(key)
+            if flight is None:
+                flight = {"event": threading.Event(), "value": None, "error": None}
+                self._inflight[key] = flight
+                is_leader = True
+            else:
+                is_leader = False
+
+        if not is_leader:
+            flight["event"].wait(timeout=60.0)
+            if flight["error"] is not None:
+                raise flight["error"]
+            return flight["value"]
+
+        try:
+            result = fn()
+            flight["value"] = result
+            return result
+        except Exception as exc:
+            flight["error"] = exc
+            raise
+        finally:
+            with self._lock:
+                self._inflight.pop(key, None)
+            flight["event"].set()
+
+
 _RATE_LIMITER = SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
 _ADMIN_AUTH_LIMITER = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
-_RESPONSE_CACHE = TTLCache(maxsize=512, ttl_seconds=600.0)
+_RESPONSE_CACHE = TTLCache(maxsize=1024, ttl_seconds=600.0)
+_SINGLE_FLIGHT = SingleFlight()
 _ADMIN_AUTH = AdminAuthManager()
 _METRICS = BackendMetrics(recent_limit=30)
 
@@ -206,7 +245,7 @@ def _hash_key(*parts: Any) -> str:
 class ConcurrentHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
-    request_queue_size = 256
+    request_queue_size = 512
 
 
 class NutriScanHandler(BaseHTTPRequestHandler):
@@ -307,9 +346,10 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             "dashboardPath": "/api",
             "authMode": auth_status["mode"],
             "claimedAt": auth_status["claimedAt"],
-            "geminiConfigured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-            "primaryModel": NUTRISCAN_AI_MODEL,
-            "fallbackModel": NUTRISCAN_FALLBACK_MODEL,
+            "aiBaseUrl": get_ai_base_url(),
+            "geminiConfigured": is_ai_key_configured(),
+            "primaryModel": (os.environ.get("AI_MODEL") or NUTRISCAN_AI_MODEL).strip(),
+            "fallbackModel": (os.environ.get("AI_FALLBACK_MODEL") or NUTRISCAN_FALLBACK_MODEL).strip(),
             "concurrency": {
                 "activeRequests": active,
                 "maxConcurrency": MAX_CONCURRENCY,
@@ -352,6 +392,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     {
                         "ok": True,
+                        "service": "NutriScan Python Backend",
                         "runtime": self._runtime_str(),
                         "port": PORT,
                         "maxConcurrency": MAX_CONCURRENCY,
@@ -528,8 +569,15 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"classification": cached})
             return
 
-        result = classify_food(image_base64, mime_type)
-        _RESPONSE_CACHE.set(cache_key, result, ttl_seconds=300.0)
+        def _compute_identify() -> dict[str, Any]:
+            hit = _RESPONSE_CACHE.get(cache_key)
+            if hit is not None:
+                return hit
+            res = classify_food(image_base64, mime_type)
+            _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=300.0)
+            return res
+
+        result = _SINGLE_FLIGHT.do(cache_key, _compute_identify)
         self._send_json(HTTPStatus.OK, {"classification": result})
 
     def _handle_analyze(self, body: dict[str, Any]) -> None:
@@ -605,13 +653,20 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"guidance": cached})
             return
 
-        guidance = check_food_for_condition(
-            food_name=food_name,
-            category=category,
-            condition=condition,
-            key_nutrients=key_nutrients,
-        )
-        _RESPONSE_CACHE.set(cache_key, guidance, ttl_seconds=1800.0)
+        def _compute_medcheck() -> dict[str, Any]:
+            hit = _RESPONSE_CACHE.get(cache_key)
+            if hit is not None:
+                return hit
+            res = check_food_for_condition(
+                food_name=food_name,
+                category=category,
+                condition=condition,
+                key_nutrients=key_nutrients,
+            )
+            _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
+            return res
+
+        guidance = _SINGLE_FLIGHT.do(cache_key, _compute_medcheck)
         self._send_json(HTTPStatus.OK, {"guidance": guidance})
 
     def _handle_recommend_recipes(self, body: dict[str, Any]) -> None:
