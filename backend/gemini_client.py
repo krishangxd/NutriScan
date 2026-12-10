@@ -326,22 +326,73 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
     )
 
 
-def _extract_json_text(raw_text: str) -> str:
-    cleaned = raw_text.strip()
+def _clean_trailing_commas(text: str) -> str:
+    return re.sub(r",\s*([}\]])", r"\1", text)
+
+
+def _parse_json_object(raw_text: str) -> dict[str, Any]:
+    """Resiliently extract and parse the primary JSON object from an LLM response."""
+    cleaned = raw_text.lstrip("\ufeff").strip()
+    # Strip closed <think>...</think> blocks
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", cleaned, flags=re.IGNORECASE).strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        if len(lines) >= 2 and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
-    if not cleaned.startswith("{"):
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end > start:
-            cleaned = cleaned[start : end + 1]
-    return cleaned
+    # Strip unclosed <think> prefix if the model omitted </think>
+    if cleaned.lower().startswith("<think>"):
+        brace_idx = cleaned.find("{")
+        if brace_idx != -1:
+            cleaned = cleaned[brace_idx:]
+
+    candidates: list[str] = [cleaned]
+
+    # Extract any fenced ```json ... ``` or ``` ... ``` blocks anywhere in the text
+    for match in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE):
+        block = match.group(1).strip()
+        if block:
+            candidates.insert(0, block)
+
+    decoder = json.JSONDecoder(strict=False)
+
+    for cand in candidates:
+        # Pass 1: Direct parse
+        for variant in (cand, _clean_trailing_commas(cand)):
+            try:
+                parsed = json.loads(variant, strict=False)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+
+        # Pass 2: Scan for largest valid JSON object via raw_decode (handles leading/trailing prose)
+        best_obj: dict[str, Any] | None = None
+        best_len = -1
+        for variant in (cand, _clean_trailing_commas(cand)):
+            pos = 0
+            while True:
+                idx = variant.find("{", pos)
+                if idx == -1:
+                    break
+                try:
+                    obj, end_idx = decoder.raw_decode(variant, idx)
+                    if isinstance(obj, dict) and (end_idx - idx) > best_len:
+                        best_obj = obj
+                        best_len = end_idx - idx
+                    pos = max(idx + 1, end_idx)
+                except json.JSONDecodeError:
+                    pos = idx + 1
+            if best_obj is not None:
+                return best_obj
+
+    raise json.JSONDecodeError("No valid JSON object found in model response.", cleaned, 0)
+
+
+def _extract_failed_generation(raw_error_text: str) -> str | None:
+    try:
+        parsed = json.loads(raw_error_text)
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err, dict) and isinstance(err.get("failed_generation"), str):
+            return err["failed_generation"]
+    except Exception:
+        pass
+    return None
 
 
 def _single_chat_completion_request(
@@ -353,14 +404,19 @@ def _single_chat_completion_request(
     messages: list[dict[str, Any]],
     api_key: str,
     use_json_mode: bool = True,
+    disable_reasoning: bool = True,
 ) -> str:
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "temperature": 0.2,
+        "temperature": 0.1,
+        "max_completion_tokens": 4096,
     }
     if use_json_mode:
         payload["response_format"] = {"type": "json_object"}
+    # Qwen3 reasoning models on Groq default to <think> mode; set reasoning_effort=none for clean fast JSON
+    if disable_reasoning and "qwen" in model.lower():
+        payload["reasoning_effort"] = "none"
 
     body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     headers = {
@@ -387,10 +443,32 @@ def _single_chat_completion_request(
         else:
             _CONNECTION_POOL.release(host, port, conn)
 
-    # Some Groq vision models reject response_format=json_object on multimodal requests; retry once without it
+    lower_err = raw_text.lower()
+
+    # If model rejects reasoning_effort parameter, retry immediately without it
+    if status_code == 400 and disable_reasoning and "reasoning_effort" in lower_err:
+        return _single_chat_completion_request(
+            host=host,
+            port=port,
+            endpoint_path=endpoint_path,
+            model=model,
+            messages=messages,
+            api_key=api_key,
+            use_json_mode=use_json_mode,
+            disable_reasoning=False,
+        )
+
+    # On json_validate_failed, try recovering valid JSON from failed_generation first, then retry without response_format
     if status_code == 400 and use_json_mode and (
-        "response_format" in raw_text.lower() or "json_validate_failed" in raw_text.lower()
+        "response_format" in lower_err or "json_validate_failed" in lower_err
     ):
+        failed_gen = _extract_failed_generation(raw_text)
+        if failed_gen:
+            try:
+                recovered = _parse_json_object(failed_gen)
+                return json.dumps(recovered, separators=(",", ":"))
+            except json.JSONDecodeError:
+                pass
         return _single_chat_completion_request(
             host=host,
             port=port,
@@ -399,6 +477,7 @@ def _single_chat_completion_request(
             messages=messages,
             api_key=api_key,
             use_json_mode=False,
+            disable_reasoning=disable_reasoning,
         )
 
     if status_code >= 400:
@@ -477,7 +556,7 @@ def generate_json_with_retry(
     schema_json = json.dumps(normalized_schema, separators=(",", ":"))
     system_prompt = (
         "You are NutriScan's structured JSON food and nutrition intelligence engine. "
-        "Respond with ONLY a single valid JSON object (no markdown fences, no commentary) "
+        "Respond with ONLY a single valid JSON object (no markdown fences, no commentary, no reasoning text) "
         f"strictly conforming to this JSON Schema: {schema_json}"
     )
 
@@ -488,13 +567,13 @@ def generate_json_with_retry(
 
     attempts: list[tuple[str, float]] = [
         (primary_model, 0.0),
-        (primary_model, 0.6),
+        (primary_model, 0.5),
     ]
     if fallback_model and fallback_model != primary_model:
         attempts.extend(
             [
-                (fallback_model, 0.3),
-                (fallback_model, 1.0),
+                (fallback_model, 0.25),
+                (fallback_model, 0.9),
             ]
         )
 
@@ -513,9 +592,9 @@ def generate_json_with_retry(
                 messages=messages,
                 api_key=api_key,
                 use_json_mode=True,
+                disable_reasoning=True,
             )
-            cleaned = _extract_json_text(text)
-            return json.loads(cleaned)
+            return _parse_json_object(text)
         except json.JSONDecodeError:
             last_error = GeminiServiceError(
                 "Groq AI returned invalid structured data. Please retry.",
