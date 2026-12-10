@@ -34,6 +34,7 @@ if str(ROOT_DIR) not in sys.path:
 from backend.gemini_client import (  # noqa: E402
     NUTRISCAN_AI_MODEL,
     NUTRISCAN_FALLBACK_MODEL,
+    NUTRISCAN_VISION_MODEL,
     GeminiServiceError,
     get_ai_base_url,
     is_ai_key_configured,
@@ -351,6 +352,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             "claimedAt": auth_status["claimedAt"],
             "aiBaseUrl": get_ai_base_url(),
             "geminiConfigured": is_ai_key_configured(),
+            "visionModel": (os.environ.get("AI_VISION_MODEL") or NUTRISCAN_VISION_MODEL).strip(),
             "primaryModel": (os.environ.get("AI_MODEL") or NUTRISCAN_AI_MODEL).strip(),
             "fallbackModel": (os.environ.get("AI_FALLBACK_MODEL") or NUTRISCAN_FALLBACK_MODEL).strip(),
             "concurrency": {

@@ -70,6 +70,7 @@ interface AdminOverviewResponse {
   claimedAt: string | null;
   aiBaseUrl?: string;
   geminiConfigured: boolean;
+  visionModel?: string;
   primaryModel: string;
   fallbackModel: string;
   concurrency: {
@@ -894,9 +895,16 @@ export function ApiAdminDashboard() {
                   <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     Gateway:{' '}
                     <code className="font-mono">
-                      {overview.aiBaseUrl || 'https://api.apinex.bond/v1'}
+                      {overview.aiBaseUrl ||
+                        'https://api.groq.com/openai/v1/chat/completions'}
                     </code>{' '}
-                    · Primary model:{' '}
+                    {overview.visionModel ? (
+                      <>
+                        · Vision:{' '}
+                        <code className="font-mono">{overview.visionModel}</code>{' '}
+                      </>
+                    ) : null}
+                    · Text:{' '}
                     <code className="font-mono">{overview.primaryModel}</code> ·
                     Fallback:{' '}
                     <code className="font-mono">{overview.fallbackModel}</code>{' '}

@@ -1,8 +1,8 @@
 """
-High-concurrency OpenAI-compatible AI REST client for NutriScan's Python backend.
-Defaults to https://api.apinex.bond/v1 (configurable via AI_BASE_URL) using
-pooled HTTPS keep-alive connections, exponential backoff retries, multimodal
-vision support, and automatic model fallback for many concurrent users.
+High-concurrency Groq (OpenAI-compatible) REST client for NutriScan's Python backend.
+Defaults to https://api.groq.com/openai/v1/chat/completions (configurable via
+AI_BASE_URL or GROQ_BASE_URL) using pooled HTTPS keep-alive connections,
+exponential backoff retries, multimodal vision routing, and automatic model fallback.
 """
 
 from __future__ import annotations
@@ -20,16 +20,24 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-DEFAULT_AI_BASE_URL = "https://api.apinex.bond/v1"
-NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "free/gemini-4-hydrogen").strip()
-NUTRISCAN_FALLBACK_MODEL = (
-    os.environ.get("AI_FALLBACK_MODEL") or "free/deepseek-v4.1-flash"
+DEFAULT_AI_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
+NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "llama-3.3-70b-versatile").strip()
+NUTRISCAN_VISION_MODEL = (
+    os.environ.get("AI_VISION_MODEL") or "qwen/qwen3.8-27b"
 ).strip()
-USER_AGENT = "NutriScan-Python/1.0 (OpenAI-Compatible)"
+NUTRISCAN_FALLBACK_MODEL = (
+    os.environ.get("AI_FALLBACK_MODEL") or "llama-3.1-8b-instant"
+).strip()
+NUTRISCAN_VISION_FALLBACK_MODEL = (
+    os.environ.get("AI_VISION_FALLBACK_MODEL")
+    or "meta-llama/llama-4-scout-17b-16e-instruct"
+).strip()
+USER_AGENT = "NutriScan-Python/1.0 (Groq-OpenAI-Compatible)"
 POOL_MAX_SIZE = max(16, min(512, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "128"))))
 
 _PLACEHOLDER_KEYS = {
     "MY_GEMINI_API_KEY",
+    "MY_GROQ_API_KEY",
     "MY_API_KEY",
     "YOUR_API_KEY",
     "REPLACE_ME",
@@ -45,7 +53,7 @@ class GeminiServiceError(Exception):
 
 
 def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
-    """Validate AI_BASE_URL and block loopback/private/link-local targets (SSRF defense)."""
+    """Validate AI endpoint URL and block loopback/private/link-local targets (SSRF defense)."""
     cleaned = (raw_url or DEFAULT_AI_BASE_URL).strip().rstrip("/")
     parsed = urlparse(cleaned)
     scheme = (parsed.scheme or "").lower()
@@ -82,16 +90,22 @@ def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
         pass
 
     port = parsed.port or 443
-    base_path = parsed.path.rstrip("/")
-    return scheme, host, port, base_path
+    path = parsed.path.rstrip("/")
+    if not path.endswith("/chat/completions"):
+        path = f"{path}/chat/completions"
+    return scheme, host, port, path
 
 
 def get_ai_base_url() -> str:
-    return (os.environ.get("AI_BASE_URL") or DEFAULT_AI_BASE_URL).strip().rstrip("/")
+    return (
+        os.environ.get("GROQ_BASE_URL")
+        or os.environ.get("AI_BASE_URL")
+        or DEFAULT_AI_BASE_URL
+    ).strip().rstrip("/")
 
 
 def _resolve_api_key_raw() -> str:
-    for env_name in ("AI_API_KEY", "APINEX_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+    for env_name in ("GROQ_API_KEY", "AI_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
         candidate = (os.environ.get(env_name) or "").strip()
         if candidate and candidate not in _PLACEHOLDER_KEYS:
             return candidate
@@ -106,7 +120,7 @@ def _get_api_key() -> str:
     api_key = _resolve_api_key_raw()
     if not api_key:
         raise GeminiServiceError(
-            "AI API key is not configured. Add AI_API_KEY (or OPENAI_API_KEY / GEMINI_API_KEY) in Settings > Secrets.",
+            "Groq API key is not configured. Please add GROQ_API_KEY in Settings > Secrets (or Vercel Environment Variables).",
             status_code=500,
             retryable=False,
         )
@@ -165,7 +179,7 @@ _CONNECTION_POOL = _HTTPSConnectionPool(maxsize=POOL_MAX_SIZE, timeout=55.0)
 
 
 def _normalize_schema(node: Any) -> Any:
-    """Convert uppercase Gemini schema types (OBJECT/ARRAY/STRING/...) to standard JSON Schema."""
+    """Convert uppercase schema types (OBJECT/ARRAY/STRING/...) to standard JSON Schema."""
     if isinstance(node, dict):
         out: dict[str, Any] = {}
         for k, v in node.items():
@@ -179,7 +193,9 @@ def _normalize_schema(node: Any) -> Any:
     return node
 
 
-def _convert_parts_to_openai_content(parts: list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+def _convert_parts_to_openai_content(
+    parts: list[dict[str, Any]],
+) -> tuple[bool, str | list[dict[str, Any]]]:
     has_image = any(isinstance(p, dict) and "inlineData" in p for p in parts)
     if not has_image:
         texts = [
@@ -187,7 +203,7 @@ def _convert_parts_to_openai_content(parts: list[dict[str, Any]]) -> str | list[
             for p in parts
             if isinstance(p, dict) and p.get("text")
         ]
-        return "\n\n".join(texts)
+        return False, "\n\n".join(texts)
 
     content_blocks: list[dict[str, Any]] = []
     for part in parts:
@@ -205,7 +221,7 @@ def _convert_parts_to_openai_content(parts: list[dict[str, Any]]) -> str | list[
             )
         elif part.get("text"):
             content_blocks.append({"type": "text", "text": str(part["text"])})
-    return content_blocks
+    return True, content_blocks
 
 
 def _parse_error_payload(raw_body: str, status_code: int) -> tuple[int, str, str]:
@@ -252,6 +268,7 @@ def _is_model_unavailable_error(code: int, message: str) -> bool:
         and (
             "not found" in msg
             or "does not exist" in msg
+            or "decommissioned" in msg
             or "unsupported" in msg
             or "not available" in msg
         )
@@ -261,13 +278,13 @@ def _is_model_unavailable_error(code: int, message: str) -> bool:
 def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServiceError:
     if _is_transient_error(code, status_str, message):
         return GeminiServiceError(
-            "The AI service is temporarily experiencing high demand. Please wait a few seconds and try again.",
+            "Groq AI is temporarily busy. Please wait a few seconds and try again.",
             status_code=503,
             retryable=True,
         )
     if code == 429 or "rate_limit" in status_str.lower() or "RESOURCE_EXHAUSTED" in status_str:
         return GeminiServiceError(
-            "The AI service rate limit was reached. Please wait a moment and try again, or check your API key quota.",
+            "Groq API rate limit reached. Please wait a moment and try again, or check your Groq quota.",
             status_code=429,
             retryable=True,
         )
@@ -275,23 +292,23 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
         code in (401, 403)
         or status_str in ("AUTHENTICATION_ERROR", "PERMISSION_DENIED")
         or "invalid_api_key" in message.lower()
-        or "incorrect api key" in message.lower()
+        or "invalid api key" in message.lower()
         or "unauthorized" in message.lower()
     ):
         return GeminiServiceError(
-            "Your AI API key could not be authorized by the configured gateway. Please verify AI_API_KEY in Settings > Secrets.",
+            "Your Groq API key could not be authorized. Please verify GROQ_API_KEY in Settings > Secrets.",
             status_code=403,
             retryable=False,
         )
     if _is_model_unavailable_error(code, message):
         return GeminiServiceError(
-            f"Requested AI model is unavailable on this gateway: {message}",
+            f"Requested Groq model is unavailable: {message}",
             status_code=502,
             retryable=True,
         )
     safe_status = code if 400 <= code < 600 else 500
     return GeminiServiceError(
-        message or "The AI service could not complete this request right now.",
+        message or "The Groq AI service could not complete this request right now.",
         status_code=safe_status,
         retryable=False,
     )
@@ -299,7 +316,6 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
 
 def _extract_json_text(raw_text: str) -> str:
     cleaned = raw_text.strip()
-    # Strip <think>...</think> reasoning blocks if returned by reasoning models
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", cleaned, flags=re.IGNORECASE).strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
@@ -308,7 +324,6 @@ def _extract_json_text(raw_text: str) -> str:
         if lines and lines[-1].strip().startswith("```"):
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
-    # Fallback: isolate outermost JSON object if extra prose surrounds it
     if not cleaned.startswith("{"):
         start = cleaned.find("{")
         end = cleaned.rfind("}")
@@ -321,13 +336,12 @@ def _single_chat_completion_request(
     *,
     host: str,
     port: int,
-    base_path: str,
+    endpoint_path: str,
     model: str,
     messages: list[dict[str, Any]],
     api_key: str,
     use_json_mode: bool = True,
 ) -> str:
-    path = f"{base_path}/chat/completions"
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -347,26 +361,28 @@ def _single_chat_completion_request(
 
     conn = _CONNECTION_POOL.acquire(host, port)
     try:
-        conn.request("POST", path, body=body_bytes, headers=headers)
+        conn.request("POST", endpoint_path, body=body_bytes, headers=headers)
         response = conn.getresponse()
         raw_bytes = response.read()
         status_code = response.status
         raw_text = raw_bytes.decode("utf-8", errors="replace")
     except (http.client.HTTPException, OSError, TimeoutError) as exc:
         _CONNECTION_POOL.discard(conn)
-        raise GeminiServiceError(str(exc) or "Network error reaching AI gateway.", 503, True)
+        raise GeminiServiceError(str(exc) or "Network error reaching Groq API.", 503, True)
     else:
         if status_code >= 500:
             _CONNECTION_POOL.discard(conn)
         else:
             _CONNECTION_POOL.release(host, port, conn)
 
-    # Some gateway models reject response_format=json_object with HTTP 400; retry once without it
-    if status_code == 400 and use_json_mode and "response_format" in raw_text.lower():
+    # Some Groq vision models reject response_format=json_object on multimodal requests; retry once without it
+    if status_code == 400 and use_json_mode and (
+        "response_format" in raw_text.lower() or "json_validate_failed" in raw_text.lower()
+    ):
         return _single_chat_completion_request(
             host=host,
             port=port,
-            base_path=base_path,
+            endpoint_path=endpoint_path,
             model=model,
             messages=messages,
             api_key=api_key,
@@ -381,13 +397,13 @@ def _single_chat_completion_request(
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise GeminiServiceError(
-            f"Received malformed JSON from AI gateway: {exc}", status_code=502, retryable=True
+            f"Received malformed JSON from Groq API: {exc}", status_code=502, retryable=True
         )
 
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
         raise GeminiServiceError(
-            "AI gateway returned an empty response. Please try again with a clearer input.",
+            "Groq API returned an empty response. Please try again with a clearer input.",
             status_code=502,
             retryable=True,
         )
@@ -409,7 +425,7 @@ def _single_chat_completion_request(
 
     if not joined:
         raise GeminiServiceError(
-            "AI gateway produced no text output. Please try again.",
+            "Groq API produced no text output. Please try again.",
             status_code=502,
             retryable=True,
         )
@@ -424,15 +440,30 @@ def generate_json_with_retry(
     thinking_level: str = "LOW",  # noqa: ARG001 - kept for call-site compatibility
 ) -> Any:
     """
-    Calls OpenAI-compatible /v1/chat/completions at AI_BASE_URL (default
-    https://api.apinex.bond/v1) with strict JSON schema guidance, exponential
-    backoff retries on transient errors, and automatic fallback model switching.
+    Calls Groq OpenAI-compatible /chat/completions at https://api.groq.com/openai/v1/chat/completions
+    with automatic vision-model routing for image scans, strict JSON schema instructions,
+    exponential backoff retries, and fallback model switching.
     """
     api_key = _get_api_key()
-    _, host, port, base_path = _validate_base_url(get_ai_base_url())
+    _, host, port, endpoint_path = _validate_base_url(get_ai_base_url())
 
-    primary_model = (os.environ.get("AI_MODEL") or model or NUTRISCAN_AI_MODEL).strip()
-    fallback_model = (os.environ.get("AI_FALLBACK_MODEL") or NUTRISCAN_FALLBACK_MODEL).strip()
+    has_image, user_content = _convert_parts_to_openai_content(parts)
+
+    if has_image:
+        primary_model = (
+            os.environ.get("AI_VISION_MODEL") or NUTRISCAN_VISION_MODEL
+        ).strip()
+        fallback_model = (
+            os.environ.get("AI_VISION_FALLBACK_MODEL")
+            or NUTRISCAN_VISION_FALLBACK_MODEL
+        ).strip()
+    else:
+        primary_model = (
+            os.environ.get("AI_MODEL") or model or NUTRISCAN_AI_MODEL
+        ).strip()
+        fallback_model = (
+            os.environ.get("AI_FALLBACK_MODEL") or NUTRISCAN_FALLBACK_MODEL
+        ).strip()
 
     normalized_schema = _normalize_schema(response_schema)
     schema_json = json.dumps(normalized_schema, separators=(",", ":"))
@@ -442,7 +473,6 @@ def generate_json_with_retry(
         f"strictly conforming to this JSON Schema: {schema_json}"
     )
 
-    user_content = _convert_parts_to_openai_content(parts)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_content},
@@ -450,13 +480,13 @@ def generate_json_with_retry(
 
     attempts: list[tuple[str, float]] = [
         (primary_model, 0.0),
-        (primary_model, 0.7),
+        (primary_model, 0.6),
     ]
     if fallback_model and fallback_model != primary_model:
         attempts.extend(
             [
                 (fallback_model, 0.3),
-                (fallback_model, 1.1),
+                (fallback_model, 1.0),
             ]
         )
 
@@ -464,13 +494,13 @@ def generate_json_with_retry(
 
     for attempt_model, delay_s in attempts:
         if delay_s > 0:
-            time.sleep(delay_s + random.uniform(0.0, 0.25))
+            time.sleep(delay_s + random.uniform(0.0, 0.2))
 
         try:
             text = _single_chat_completion_request(
                 host=host,
                 port=port,
-                base_path=base_path,
+                endpoint_path=endpoint_path,
                 model=attempt_model,
                 messages=messages,
                 api_key=api_key,
@@ -480,7 +510,7 @@ def generate_json_with_retry(
             return json.loads(cleaned)
         except json.JSONDecodeError:
             last_error = GeminiServiceError(
-                "AI service returned invalid structured data. Please retry.",
+                "Groq AI returned invalid structured data. Please retry.",
                 status_code=502,
                 retryable=True,
             )
@@ -492,5 +522,5 @@ def generate_json_with_retry(
     if last_error is not None:
         raise last_error
     raise GeminiServiceError(
-        "The AI service could not complete this request right now.", status_code=500
+        "The Groq AI service could not complete this request right now.", status_code=500
     )
