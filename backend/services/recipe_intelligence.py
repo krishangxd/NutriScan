@@ -120,77 +120,96 @@ Suitable Inventory Items:
 
 RULES:
 - ONLY generate recipes aligned with the user's declared medical conditions, allergies, intolerances, and dietary preferences.
-- Keep instructions concise (4-6 clear steps) and realistic per-serving nutrition estimates (including sodiumMg). Never make clinical claims."""
+- Keep instructions concise (4-6 clear steps) and realistic per-serving nutrition estimates (including sodiumMg). Never make clinical claims.
+- Return a JSON object with a "recipes" array containing exactly {target_count} recipe objects."""
 
     schema = {
-        "type": "ARRAY",
-        "items": {
-            "type": "OBJECT",
-            "properties": {
-                "title": {"type": "STRING"},
-                "prepMinutes": {"type": "INTEGER"},
-                "servings": {"type": "INTEGER"},
-                "healthMatchScore": {"type": "INTEGER"},
-                "tasteMatchScore": {"type": "INTEGER"},
-                "wasteAwareNote": {"type": "STRING"},
-                "ingredients": {
-                    "type": "ARRAY",
-                    "items": {
-                        "type": "OBJECT",
-                        "properties": {
-                            "name": {"type": "STRING"},
-                            "quantity": {"type": "STRING"},
-                            "availableInInventory": {"type": "BOOLEAN"},
-                            "inventoryItemId": {"type": "STRING"},
-                        },
-                        "required": ["name", "quantity", "availableInInventory"],
-                    },
-                },
-                "instructions": {"type": "ARRAY", "items": {"type": "STRING"}},
-                "nutrition": {
+        "type": "OBJECT",
+        "properties": {
+            "recipes": {
+                "type": "ARRAY",
+                "items": {
                     "type": "OBJECT",
                     "properties": {
-                        "calories": {"type": "INTEGER"},
-                        "proteinGrams": {"type": "INTEGER"},
-                        "carbsGrams": {"type": "INTEGER"},
-                        "fatGrams": {"type": "INTEGER"},
-                        "fiberGrams": {"type": "INTEGER"},
-                        "sodiumMg": {"type": "INTEGER"},
-                        "highlights": {"type": "ARRAY", "items": {"type": "STRING"}},
-                        "uncertaintyNote": {"type": "STRING"},
+                        "title": {"type": "STRING"},
+                        "prepMinutes": {"type": "INTEGER"},
+                        "servings": {"type": "INTEGER"},
+                        "healthMatchScore": {"type": "INTEGER"},
+                        "tasteMatchScore": {"type": "INTEGER"},
+                        "wasteAwareNote": {"type": "STRING"},
+                        "ingredients": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "name": {"type": "STRING"},
+                                    "quantity": {"type": "STRING"},
+                                    "availableInInventory": {"type": "BOOLEAN"},
+                                    "inventoryItemId": {"type": "STRING"},
+                                },
+                                "required": ["name", "quantity", "availableInInventory"],
+                            },
+                        },
+                        "instructions": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "nutrition": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "calories": {"type": "INTEGER"},
+                                "proteinGrams": {"type": "INTEGER"},
+                                "carbsGrams": {"type": "INTEGER"},
+                                "fatGrams": {"type": "INTEGER"},
+                                "fiberGrams": {"type": "INTEGER"},
+                                "sodiumMg": {"type": "INTEGER"},
+                                "highlights": {"type": "ARRAY", "items": {"type": "STRING"}},
+                                "uncertaintyNote": {"type": "STRING"},
+                            },
+                            "required": [
+                                "calories",
+                                "proteinGrams",
+                                "carbsGrams",
+                                "fatGrams",
+                                "fiberGrams",
+                                "highlights",
+                                "uncertaintyNote",
+                            ],
+                        },
                     },
                     "required": [
-                        "calories",
-                        "proteinGrams",
-                        "carbsGrams",
-                        "fatGrams",
-                        "fiberGrams",
-                        "highlights",
-                        "uncertaintyNote",
+                        "title",
+                        "prepMinutes",
+                        "servings",
+                        "healthMatchScore",
+                        "tasteMatchScore",
+                        "wasteAwareNote",
+                        "ingredients",
+                        "instructions",
+                        "nutrition",
                     ],
                 },
-            },
-            "required": [
-                "title",
-                "prepMinutes",
-                "servings",
-                "healthMatchScore",
-                "tasteMatchScore",
-                "wasteAwareNote",
-                "ingredients",
-                "instructions",
-                "nutrition",
-            ],
+            }
         },
+        "required": ["recipes"],
     }
 
-    raw_list = generate_json_with_retry(
+    raw_payload = generate_json_with_retry(
         parts=[{"text": prompt}],
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
     )
-    if not isinstance(raw_list, list):
+    if isinstance(raw_payload, list):
+        raw_list = raw_payload
+    elif isinstance(raw_payload, dict):
+        if isinstance(raw_payload.get("recipes"), list):
+            raw_list = raw_payload["recipes"]
+        elif "title" in raw_payload and "ingredients" in raw_payload:
+            raw_list = [raw_payload]
+        else:
+            raw_list = next(
+                (v for v in raw_payload.values() if isinstance(v, list)),
+                [],
+            )
+    else:
         raw_list = []
 
     suitable_id_set = {i["id"] for i in suitable_items}
