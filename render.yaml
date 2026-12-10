@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: nutriscan-backend
+    runtime: python
+    plan: free
+    buildCommand: "echo 'no dependencies'"
+    startCommand: "python backend/server.py"
+    healthCheckPath: /api/health
+    envVars:
+      - key: AI_BASE_URL
+        value: https://api.apinex.bond/v1
+      - key: AI_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: free/gemini-4-hydrogen
+      - key: AI_FALLBACK_MODEL
+        value: free/deepseek-v4.1-flash
