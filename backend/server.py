@@ -56,8 +56,11 @@ from backend.services.recipe_intelligence import (  # noqa: E402
     suggest_substitutions,
 )
 
-HOST = os.environ.get("PYTHON_BACKEND_HOST", "127.0.0.1")
-PORT = int(os.environ.get("PYTHON_BACKEND_PORT", "8001"))
+# Hosting platforms (Render, Railway, Fly, ...) inject PORT and need a public bind address.
+# Locally the bridge sets PYTHON_BACKEND_HOST/PORT explicitly, so behaviour there is unchanged.
+_PLATFORM_PORT = os.environ.get("PORT")
+HOST = os.environ.get("PYTHON_BACKEND_HOST") or ("0.0.0.0" if _PLATFORM_PORT else "127.0.0.1")
+PORT = int(os.environ.get("PYTHON_BACKEND_PORT") or _PLATFORM_PORT or "8001")
 MAX_CONCURRENCY = max(16, min(512, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "128"))))
 MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB cap
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
