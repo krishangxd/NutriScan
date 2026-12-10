@@ -96,18 +96,30 @@ def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
     return scheme, host, port, path
 
 
+def _pick_groq_model(env_name: str, default_value: str) -> str:
+    val = (os.environ.get(env_name) or "").strip()
+    # Ignore leftover APInex-only model aliases (e.g. free/gemini-4-hydrogen)
+    if not val or val.startswith("free/"):
+        return default_value
+    return val
+
+
 def get_ai_base_url() -> str:
-    return (
-        os.environ.get("GROQ_BASE_URL")
-        or os.environ.get("AI_BASE_URL")
-        or DEFAULT_AI_BASE_URL
-    ).strip().rstrip("/")
+    for env_name in ("GROQ_BASE_URL", "AI_BASE_URL"):
+        candidate = (os.environ.get(env_name) or "").strip().rstrip("/")
+        if candidate and "apinex.bond" not in candidate.lower():
+            return candidate
+    return DEFAULT_AI_BASE_URL
 
 
 def _resolve_api_key_raw() -> str:
     for env_name in ("GROQ_API_KEY", "AI_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
         candidate = (os.environ.get(env_name) or "").strip()
-        if candidate and candidate not in _PLACEHOLDER_KEYS:
+        if (
+            candidate
+            and candidate not in _PLACEHOLDER_KEYS
+            and not candidate.startswith("sk-apx")
+        ):
             return candidate
     return ""
 
@@ -120,7 +132,7 @@ def _get_api_key() -> str:
     api_key = _resolve_api_key_raw()
     if not api_key:
         raise GeminiServiceError(
-            "Groq API key is not configured. Please add GROQ_API_KEY in Settings > Secrets (or Vercel Environment Variables).",
+            "Groq API key is not configured (or only an old APInex key is set). Please add GROQ_API_KEY in Settings > Secrets or Render/Vercel Environment Variables.",
             status_code=500,
             retryable=False,
         )
@@ -450,20 +462,16 @@ def generate_json_with_retry(
     has_image, user_content = _convert_parts_to_openai_content(parts)
 
     if has_image:
-        primary_model = (
-            os.environ.get("AI_VISION_MODEL") or NUTRISCAN_VISION_MODEL
-        ).strip()
-        fallback_model = (
-            os.environ.get("AI_VISION_FALLBACK_MODEL")
-            or NUTRISCAN_VISION_FALLBACK_MODEL
-        ).strip()
+        primary_model = _pick_groq_model("AI_VISION_MODEL", "qwen/qwen3.8-27b")
+        fallback_model = _pick_groq_model(
+            "AI_VISION_FALLBACK_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"
+        )
     else:
-        primary_model = (
-            os.environ.get("AI_MODEL") or model or NUTRISCAN_AI_MODEL
-        ).strip()
-        fallback_model = (
-            os.environ.get("AI_FALLBACK_MODEL") or NUTRISCAN_FALLBACK_MODEL
-        ).strip()
+        primary_model = _pick_groq_model(
+            "AI_MODEL",
+            model if (model and not model.startswith("free/")) else "llama-3.3-70b-versatile",
+        )
+        fallback_model = _pick_groq_model("AI_FALLBACK_MODEL", "llama-3.1-8b-instant")
 
     normalized_schema = _normalize_schema(response_schema)
     schema_json = json.dumps(normalized_schema, separators=(",", ":"))
