@@ -52,6 +52,12 @@ from backend.services.barcode_intelligence import (  # noqa: E402
 from backend.services.compliance import (  # noqa: E402
     process_data_deletion_request,
 )
+from backend.services.input_security import (  # noqa: E402
+    UnsafeInputError,
+    require_optional_str,
+    validate_json_payload,
+    validate_query_string,
+)
 from backend.services.food_intelligence import (  # noqa: E402
     analyze_food_comprehensive,
     check_food_for_condition,
@@ -307,6 +313,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             raise ValueError("Request body must be valid JSON.")
         if not isinstance(data, dict):
             raise ValueError("Request JSON payload must be an object.")
+        validate_json_payload(data)
         return data
 
     def _runtime_str(self) -> str:
@@ -381,6 +388,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload, extra_headers=extra_headers)
 
         try:
+            try:
+                validate_query_string(self.path)
+            except UnsafeInputError as err:
+                _respond(HTTPStatus.BAD_REQUEST, {"error": str(err)})
+                return
+
             if path in ("/", "/api"):
                 _respond(
                     HTTPStatus.OK,
@@ -443,6 +456,13 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         started = time.monotonic()
         path = self.path.split("?", 1)[0]
         recorded_status = 200
+
+        try:
+            validate_query_string(self.path)
+        except UnsafeInputError as err:
+            _METRICS.record("POST", path, 400, (time.monotonic() - started) * 1000.0)
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
+            return
 
         # Admin setup & verify endpoints use dedicated brute-force limiter
         if path == "/api/admin/setup":
@@ -658,8 +678,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
     def _handle_analyze(self, body: dict[str, Any]) -> None:
         image_base64 = body.get("imageBase64")
         mime_type = body.get("mimeType")
-        food_name = str(body.get("confirmedFoodName") or "").strip()
-        category = str(body.get("confirmedCategory") or "").strip()
+        food_name = require_optional_str(body, "confirmedFoodName", 120)
+        category = require_optional_str(body, "confirmedCategory", 40)
 
         raw_visual = body.get("visualInspection")
         visual_inspection: dict[str, Any] | None = None
@@ -746,12 +766,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"analysis": analysis})
 
     def _handle_medical_check(self, body: dict[str, Any]) -> None:
-        food_name = str(body.get("foodName") or "").strip()
-        category = str(body.get("category") or "other").strip()
-        condition = str(body.get("condition") or "").strip()
+        food_name = require_optional_str(body, "foodName", 120)
+        category = require_optional_str(body, "category", 40) or "other"
+        condition = require_optional_str(body, "condition", 80)
         raw_nutrients = body.get("keyNutrients")
 
-        if not food_name or len(food_name) > 120 or len(condition) < 2 or len(condition) > 80:
+        if not food_name or len(condition) < 2:
             raise ValueError("Please enter a valid medical condition to check.")
 
         key_nutrients = (
@@ -815,15 +835,13 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, result)
 
     def _handle_substitute(self, body: dict[str, Any]) -> None:
-        recipe_title = str(body.get("recipeTitle") or "").strip()
-        ingredient_name = str(body.get("ingredientName") or "").strip()
+        recipe_title = require_optional_str(body, "recipeTitle", 140)
+        ingredient_name = require_optional_str(body, "ingredientName", 140)
         inventory = body.get("inventory")
 
         if (
             not recipe_title
-            or len(recipe_title) > 140
             or not ingredient_name
-            or len(ingredient_name) > 140
             or not isinstance(inventory, list)
             or len(inventory) > 50
         ):

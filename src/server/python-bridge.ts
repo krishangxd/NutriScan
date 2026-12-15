@@ -2,6 +2,11 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  sanitizeHeaderValue,
+  validateApiJsonBody,
+  validateApiQueryParams,
+} from '@/src/server/input-security';
 
 const PREFERRED_PYTHON_PORT = Number(process.env.PYTHON_BACKEND_PORT || '8001') || 8001;
 const PYTHON_SERVICE_NAME = 'NutriScan Python Backend';
@@ -283,18 +288,27 @@ export async function proxyToPythonBackend(
   targetPath: string
 ): Promise<NextResponse> {
   try {
+    const queryError = validateApiQueryParams(req.nextUrl.searchParams);
+    if (queryError) {
+      return NextResponse.json(
+        { error: queryError },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     const method = req.method.toUpperCase();
     const forwardedFor =
-      req.headers.get('x-forwarded-for') ||
-      req.headers.get('x-real-ip') ||
-      '127.0.0.1';
+      sanitizeHeaderValue(
+        req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip'),
+        128
+      ) || '127.0.0.1';
 
     const headers: Record<string, string> = {
       'X-Forwarded-For': forwardedFor,
       Accept: 'application/json',
     };
 
-    const apiKey = req.headers.get('x-api-key');
+    const apiKey = sanitizeHeaderValue(req.headers.get('x-api-key'), 160);
     if (apiKey) {
       headers['X-API-Key'] = apiKey;
     }
@@ -302,6 +316,13 @@ export async function proxyToPythonBackend(
     let bodyText: string | undefined;
     if (method !== 'GET' && method !== 'HEAD') {
       bodyText = await req.text();
+      const bodyError = validateApiJsonBody(bodyText);
+      if (bodyError) {
+        return NextResponse.json(
+          { error: bodyError },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
       headers['Content-Type'] = 'application/json';
     }
 

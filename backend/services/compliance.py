@@ -11,14 +11,16 @@ import re
 import secrets
 from typing import Any
 
+from backend.services.input_security import require_optional_str
+
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def process_data_deletion_request(payload: dict[str, Any]) -> dict[str, Any]:
-    email = str(payload.get("email") or "").strip().lower()
-    scope = str(payload.get("scope") or "all_account_data").strip()
-    reason = str(payload.get("reason") or "").strip()[:300]
-    uid = str(payload.get("uid") or "").strip()[:128]
+    email = require_optional_str(payload, "email", 200).lower()
+    scope = require_optional_str(payload, "scope", 60) or "all_account_data"
+    reason = require_optional_str(payload, "reason", 300)
+    uid = require_optional_str(payload, "uid", 128)
     self_service_completed = bool(payload.get("selfServiceCompleted"))
 
     if not email and not uid:
