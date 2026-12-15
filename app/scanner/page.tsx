@@ -23,6 +23,7 @@ import {
   ShieldAlert,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useNutriScan } from '@/components/NutriScanProvider';
@@ -38,53 +39,72 @@ import {
   type FoodClassificationResult,
 } from '@/src/lib/types';
 
+const MAX_SCAN_DIMENSION = 640;
+const SCAN_JPEG_QUALITY = 0.72;
+
 async function compressFileToDataUrl(
   file: File
 ): Promise<{
   dataUrl: string;
   base64: string;
-  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  mimeType: 'image/jpeg';
   sizeKb: number;
 }> {
-  const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
-  const mime = allowed.has(file.type) ? file.type : 'image/jpeg';
+  if (file.type && !file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file (JPEG, PNG, WebP, or phone photo).');
+  }
 
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read selected image.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () =>
-        reject(new Error('Unsupported or corrupted image file.'));
-      img.onload = () => {
-        // Compact 896px cap + 0.76 quality dramatically cuts upload and AI latency
-        const maxDim = 896;
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.round(width * ratio);
-          height = Math.round(height * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Browser image processing unavailable.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const outputMime: 'image/jpeg' | 'image/webp' =
-          mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
-        const dataUrl = canvas.toDataURL(outputMime, 0.76);
-        const base64 = dataUrl.split(',')[1] || '';
-        const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
-        resolve({ dataUrl, base64, mimeType: outputMime, sizeKb });
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () =>
+        reject(
+          new Error(
+            'This image format could not be decoded by your browser. Try a JPEG, PNG, or WebP photo.'
+          )
+        );
+      el.src = objectUrl;
+    });
+
+    let width = img.naturalWidth || img.width;
+    let height = img.naturalHeight || img.height;
+    if (!width || !height) {
+      throw new Error('Selected image appears empty or corrupted.');
+    }
+
+    if (width > MAX_SCAN_DIMENSION || height > MAX_SCAN_DIMENSION) {
+      const ratio = Math.min(
+        MAX_SCAN_DIMENSION / width,
+        MAX_SCAN_DIMENSION / height
+      );
+      width = Math.max(1, Math.round(width * ratio));
+      height = Math.max(1, Math.round(height * ratio));
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser image processing is unavailable.');
+    }
+    // Fill white background so transparent PNGs convert cleanly to JPEG
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', SCAN_JPEG_QUALITY);
+    const base64 = dataUrl.split(',')[1] || '';
+    if (base64.length < 64) {
+      throw new Error('Could not encode image. Please try another photo.');
+    }
+    const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+    return { dataUrl, base64, mimeType: 'image/jpeg', sizeKb };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function ScannerWorkflow() {
@@ -107,7 +127,9 @@ function ScannerWorkflow() {
 
   const [step, setStep] = useState<'capture' | 'identify'>('capture');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [instantScanMode, setInstantScanMode] = useState(false);
 
   const [capturedImage, setCapturedImage] = useState<{
     dataUrl: string;
@@ -122,7 +144,15 @@ function ScannerWorkflow() {
 
   const [identifying, setIdentifying] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string>(
+    'Identifying food item...'
+  );
   const [error, setError] = useState<string | null>(null);
+
+  // Silently wake up the backend while the user takes or chooses a photo
+  useEffect(() => {
+    fetch('/api/health', { cache: 'no-store' }).catch(() => {});
+  }, []);
 
   // Editable identification + user context fields
   const [confirmedName, setConfirmedName] = useState(existingItem?.name || '');
@@ -217,6 +247,10 @@ function ScannerWorkflow() {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraReady(false);
     setCameraActive(false);
   }, []);
 
@@ -224,31 +258,139 @@ function ScannerWorkflow() {
     return () => stopCamera();
   }, [stopCamera]);
 
+  // Reliably bind MediaStream AFTER React mounts the <video> element
+  useEffect(() => {
+    if (!cameraActive || !streamRef.current || !videoRef.current) return;
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+    void video.play().catch(() => {
+      // Autoplay handled on user gesture; onCanPlay will mark ready when frames arrive
+    });
+  }, [cameraActive]);
+
   const startCamera = async () => {
     setCameraError(null);
     setError(null);
+    setCameraReady(false);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setCameraError(
+        'Live camera access is unavailable in this browser. Please upload a photo from your device instead.'
+      );
+      return;
+    }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1024 },
-          height: { ideal: 768 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1024 },
+            height: { ideal: 768 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback for webcams that reject facingMode / resolution constraints
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
       streamRef.current = stream;
       setCameraActive(true);
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-        }
-      });
     } catch {
       setCameraError(
         'Camera permission was denied or no camera is available. You can upload a photo from your device instead.'
       );
     }
+  };
+
+  const completeAssessmentAndSave = async (params: {
+    image: {
+      dataUrl: string;
+      base64: string;
+      mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+      source: 'camera' | 'gallery';
+      sizeKb: number;
+    };
+    foodName: string;
+    category: FoodCategory;
+    qtyAmount: string;
+    qtyUnit: string;
+    storageLoc: string;
+    cls: FoodClassificationResult | null;
+  }) => {
+    const payload: Record<string, unknown> = {
+      confirmedFoodName: params.foodName,
+      confirmedCategory: params.category,
+      classificationConfidence: params.cls?.classificationConfidence ?? 75,
+      medicalConditions: selectedConditions,
+      userContext: {
+        ...(purchaseDate ? { purchaseDate } : {}),
+        ...(openingDate ? { openingDate } : {}),
+        storageLocation: params.storageLoc,
+        ...(storageConditions.trim()
+          ? { storageConditions: storageConditions.trim() }
+          : {}),
+      },
+    };
+
+    // Fast path: reuse Step 1 visualInspection so Step 2 never re-uploads the photo!
+    if (params.cls?.visualInspection?.visibleConditionSummary) {
+      payload.visualInspection = params.cls.visualInspection;
+    } else {
+      payload.imageBase64 = params.image.base64;
+      payload.mimeType = params.image.mimeType;
+    }
+
+    const res = await postAiJson<{ analysis: AnalyzeFoodResponse }>(
+      '/api/assessments/analyze',
+      payload
+    );
+
+    // Save compressed image locally in IndexedDB so Firestore stays fast & private
+    const photoId = await localPhotoStorage.savePhoto(params.image.dataUrl);
+
+    const parsedQty = Number(params.qtyAmount);
+    const saved = await saveScanAssessment({
+      existingItem,
+      name: params.foodName,
+      category: params.category,
+      quantityAmount:
+        Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1,
+      quantityUnit: params.qtyUnit.trim() || 'item',
+      purchaseDate,
+      openingDate,
+      storageLocation: params.storageLoc,
+      storageConditions: storageConditions.trim(),
+      capturedSource: params.image.source,
+      photoId,
+      visibleCondition: res.analysis.visibleCondition,
+      abnormalities: res.analysis.abnormalities,
+      estimatedFreshness: res.analysis.estimatedFreshness,
+      suitabilityStatus: res.analysis.suitabilityStatus,
+      confidenceScore: res.analysis.confidenceScore,
+      uncertaintyLevel: res.analysis.uncertaintyLevel,
+      uncertaintyNote: res.analysis.uncertaintyNote,
+      canDetermine: res.analysis.canDetermine,
+      cannotDetermine: res.analysis.cannotDetermine,
+      storageRecommendation: res.analysis.storageRecommendation,
+      caloriesNote: res.analysis.caloriesNote,
+      keyNutrients: res.analysis.keyNutrients ?? [],
+      medicalGuidance: serializeMedicalGuidance(
+        res.analysis.medicalGuidance ?? []
+      ),
+      modelVersion: res.analysis.modelVersion,
+    });
+
+    router.push(
+      `/analysis?itemId=${encodeURIComponent(saved.foodItem.id)}&scanId=${encodeURIComponent(saved.scan.id)}`
+    );
   };
 
   const runIdentification = async (
@@ -258,9 +400,11 @@ function ScannerWorkflow() {
     source: 'camera' | 'gallery',
     sizeKb: number
   ) => {
+    const imgObj = { dataUrl, base64: imageBase64, mimeType, source, sizeKb };
     setError(null);
     setIdentifying(true);
-    setCapturedImage({ dataUrl, base64: imageBase64, mimeType, source, sizeKb });
+    setStatusMessage('Identifying food & inspecting surface...');
+    setCapturedImage(imgObj);
 
     try {
       const res = await postAiJson<{ classification: FoodClassificationResult }>(
@@ -270,18 +414,46 @@ function ScannerWorkflow() {
 
       setClassification(res.classification);
 
+      const resolvedName = existingItem
+        ? existingItem.name
+        : res.classification.detectedName;
+      const resolvedCategory = existingItem
+        ? existingItem.category
+        : res.classification.detectedCategory;
+      const resolvedQtyAmount = existingItem
+        ? String(existingItem.quantityAmount ?? 1)
+        : String(res.classification.suggestedQuantityAmount || 1);
+      const resolvedQtyUnit = existingItem
+        ? existingItem.quantityUnit || 'item'
+        : res.classification.suggestedQuantityUnit || 'item';
+      const resolvedStorage =
+        !existingItem &&
+        STORAGE_LOCATIONS.includes(
+          res.classification.suggestedStorageLocation as (typeof STORAGE_LOCATIONS)[number]
+        )
+          ? res.classification.suggestedStorageLocation
+          : storageLocation;
+
       if (!existingItem) {
-        setConfirmedName(res.classification.detectedName);
-        setConfirmedCategory(res.classification.detectedCategory);
-        setQuantityAmount(String(res.classification.suggestedQuantityAmount || 1));
-        setQuantityUnit(res.classification.suggestedQuantityUnit || 'item');
-        if (
-          STORAGE_LOCATIONS.includes(
-            res.classification.suggestedStorageLocation as (typeof STORAGE_LOCATIONS)[number]
-          )
-        ) {
-          setStorageLocation(res.classification.suggestedStorageLocation);
-        }
+        setConfirmedName(resolvedName);
+        setConfirmedCategory(resolvedCategory);
+        setQuantityAmount(resolvedQtyAmount);
+        setQuantityUnit(resolvedQtyUnit);
+        setStorageLocation(resolvedStorage);
+      }
+
+      if (instantScanMode && res.classification.isFoodDetected) {
+        setStatusMessage(`Analyzing ${resolvedName} nutrients & freshness...`);
+        await completeAssessmentAndSave({
+          image: imgObj,
+          foodName: resolvedName,
+          category: resolvedCategory,
+          qtyAmount: resolvedQtyAmount,
+          qtyUnit: resolvedQtyUnit,
+          storageLoc: resolvedStorage,
+          cls: res.classification,
+        });
+        return;
       }
 
       setStep('identify');
@@ -297,23 +469,30 @@ function ScannerWorkflow() {
   };
 
   const captureFromCamera = async () => {
-    if (!videoRef.current) return;
     const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError(
+        'Camera is still initializing. Wait a moment for the preview to appear, then tap Capture Photo.'
+      );
+      return;
+    }
     const canvas = document.createElement('canvas');
-    const maxDim = 896;
-    let width = video.videoWidth || 896;
-    let height = video.videoHeight || 672;
-    if (width > maxDim || height > maxDim) {
-      const ratio = Math.min(maxDim / width, maxDim / height);
-      width = Math.round(width * ratio);
-      height = Math.round(height * ratio);
+    let width = video.videoWidth;
+    let height = video.videoHeight;
+    if (width > MAX_SCAN_DIMENSION || height > MAX_SCAN_DIMENSION) {
+      const ratio = Math.min(
+        MAX_SCAN_DIMENSION / width,
+        MAX_SCAN_DIMENSION / height
+      );
+      width = Math.max(1, Math.round(width * ratio));
+      height = Math.max(1, Math.round(height * ratio));
     }
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.76);
+    const dataUrl = canvas.toDataURL('image/jpeg', SCAN_JPEG_QUALITY);
     const base64 = dataUrl.split(',')[1] || '';
     const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
     stopCamera();
@@ -353,65 +532,15 @@ function ScannerWorkflow() {
     setError(null);
 
     try {
-      const res = await postAiJson<{ analysis: AnalyzeFoodResponse }>(
-        '/api/assessments/analyze',
-        {
-          imageBase64: capturedImage.base64,
-          mimeType: capturedImage.mimeType,
-          confirmedFoodName: confirmedName.trim(),
-          confirmedCategory,
-          classificationConfidence:
-            classification?.classificationConfidence ?? 75,
-          medicalConditions: selectedConditions,
-          userContext: {
-            ...(purchaseDate ? { purchaseDate } : {}),
-            ...(openingDate ? { openingDate } : {}),
-            storageLocation,
-            ...(storageConditions.trim()
-              ? { storageConditions: storageConditions.trim() }
-              : {}),
-          },
-        }
-      );
-
-      // Save compressed image locally in IndexedDB so Firestore stays fast & private
-      const photoId = await localPhotoStorage.savePhoto(capturedImage.dataUrl);
-
-      const parsedQty = Number(quantityAmount);
-      const saved = await saveScanAssessment({
-        existingItem,
-        name: confirmedName.trim(),
+      await completeAssessmentAndSave({
+        image: capturedImage,
+        foodName: confirmedName.trim(),
         category: confirmedCategory,
-        quantityAmount:
-          Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1,
-        quantityUnit: quantityUnit.trim() || 'item',
-        purchaseDate,
-        openingDate,
-        storageLocation,
-        storageConditions: storageConditions.trim(),
-        capturedSource: capturedImage.source,
-        photoId,
-        visibleCondition: res.analysis.visibleCondition,
-        abnormalities: res.analysis.abnormalities,
-        estimatedFreshness: res.analysis.estimatedFreshness,
-        suitabilityStatus: res.analysis.suitabilityStatus,
-        confidenceScore: res.analysis.confidenceScore,
-        uncertaintyLevel: res.analysis.uncertaintyLevel,
-        uncertaintyNote: res.analysis.uncertaintyNote,
-        canDetermine: res.analysis.canDetermine,
-        cannotDetermine: res.analysis.cannotDetermine,
-        storageRecommendation: res.analysis.storageRecommendation,
-        caloriesNote: res.analysis.caloriesNote,
-        keyNutrients: res.analysis.keyNutrients ?? [],
-        medicalGuidance: serializeMedicalGuidance(
-          res.analysis.medicalGuidance ?? []
-        ),
-        modelVersion: res.analysis.modelVersion,
+        qtyAmount: quantityAmount,
+        qtyUnit: quantityUnit,
+        storageLoc: storageLocation,
+        cls: classification,
       });
-
-      router.push(
-        `/analysis?itemId=${encodeURIComponent(saved.foodItem.id)}&scanId=${encodeURIComponent(saved.scan.id)}`
-      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -519,13 +648,13 @@ function ScannerWorkflow() {
                     alt="Captured food preview"
                     className="w-full h-full object-cover opacity-50"
                   />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 text-white p-6 text-center space-y-2">
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-white p-6 text-center space-y-2">
                     <Loader2 className="w-7 h-7 animate-spin" />
                     <p className="font-headline font-semibold text-base">
-                      Identifying food item...
+                      {statusMessage}
                     </p>
                     <p className="text-xs opacity-85 max-w-xs">
-                      Optimized to {capturedImage.sizeKb} KB for fast analysis.
+                      Compressed to {capturedImage.sizeKb} KB for fast vision scan.
                     </p>
                   </div>
                 </>
@@ -533,12 +662,43 @@ function ScannerWorkflow() {
                 <>
                   <video
                     ref={videoRef}
+                    autoPlay
                     playsInline
                     muted
+                    onLoadedMetadata={(e) => {
+                      const v = e.currentTarget;
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setCameraReady(true);
+                      }
+                    }}
+                    onCanPlay={(e) => {
+                      const v = e.currentTarget;
+                      if (v.videoWidth > 0 && v.videoHeight > 0) {
+                        setCameraReady(true);
+                      }
+                    }}
                     aria-label="Live camera preview for capturing a food photograph"
                     className="w-full h-full object-cover"
                   />
+                  {!cameraReady ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-white gap-2">
+                      <Loader2 className="w-6 h-6 animate-spin" />
+                      <span className="text-xs font-medium">Starting camera...</span>
+                    </div>
+                  ) : null}
                   <div className="pointer-events-none absolute inset-6 border-2 border-white/60 rounded-2xl" />
+                </>
+              ) : capturedImage ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={capturedImage.dataUrl}
+                    alt="Captured food ready to retry"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-black/65 text-white text-[11px] font-mono">
+                    Ready · {capturedImage.sizeKb} KB
+                  </div>
                 </>
               ) : (
                 <div className="p-8 text-center space-y-3 max-w-sm">
@@ -549,7 +709,7 @@ function ScannerWorkflow() {
                     Take a clear, well-lit photograph
                   </h2>
                   <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                    Photos are automatically compressed in your browser for fast
+                    Photos are automatically optimized in your browser for fast
                     freshness, nutrient, and medical suitability checks.
                   </p>
                 </div>
@@ -565,53 +725,105 @@ function ScannerWorkflow() {
               </div>
             ) : null}
 
-            <div className="p-5 sm:p-6 flex flex-wrap items-center justify-center gap-3">
-              {cameraActive ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void captureFromCamera()}
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {cameraActive ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void captureFromCamera()}
+                      disabled={identifying || !cameraReady}
+                      className="min-h-[48px] px-6 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{cameraReady ? 'Capture Photo' : 'Loading Camera...'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="min-h-[48px] px-4 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                    >
+                      Cancel Camera
+                    </button>
+                  </>
+                ) : capturedImage && !identifying ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runIdentification(
+                          capturedImage.base64,
+                          capturedImage.mimeType,
+                          capturedImage.dataUrl,
+                          capturedImage.source,
+                          capturedImage.sizeKb
+                        )
+                      }
+                      className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Retry Scan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[48px] px-5 py-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high font-semibold text-sm inline-flex items-center gap-2 transition cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Choose Different Photo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetScanner}
+                      className="min-h-[48px] px-4 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void startCamera()}
+                      disabled={identifying}
+                      className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>Open Camera</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={identifying}
+                      className="min-h-[48px] px-5 py-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high font-semibold text-sm inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Upload from Gallery</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center justify-center pt-1">
+                <label className="inline-flex items-center gap-2 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={instantScanMode}
+                    onChange={(e) => setInstantScanMode(e.target.checked)}
                     disabled={identifying}
-                    className="min-h-[48px] px-6 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>Capture Photo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    className="min-h-[48px] px-4 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-medium hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
-                  >
-                    Cancel Camera
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void startCamera()}
-                    disabled={identifying}
-                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>Open Camera</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={identifying}
-                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high font-semibold text-sm inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>Upload from Gallery</span>
-                  </button>
-                </>
-              )}
+                    className="w-4 h-4 rounded accent-light-primary dark:accent-dark-primary cursor-pointer"
+                  />
+                  <Zap className="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
+                  <span>
+                    Instant Scan (automatically analyze &amp; save right after photo)
+                  </span>
+                </label>
+              </div>
 
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept="image/*"
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -646,7 +858,7 @@ function ScannerWorkflow() {
                     className="w-full sm:w-36 h-36 rounded-2xl object-cover border border-light-outline-variant/40 dark:border-dark-outline-variant/40"
                   />
                   <p className="text-[11px] font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant text-center">
-                    Compressed · {capturedImage.sizeKb} KB
+                    Optimized · {capturedImage.sizeKb} KB
                   </p>
                 </div>
               ) : null}

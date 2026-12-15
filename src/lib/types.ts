@@ -226,6 +226,12 @@ export interface NutriNutritionProfile {
   updatedAt: string;
 }
 
+export interface VisualInspectionSummary {
+  visibleConditionSummary: string;
+  abnormalities: string[];
+  hasConcerningVisualCues: boolean;
+}
+
 export interface FoodClassificationResult {
   isFoodDetected: boolean;
   detectedName: string;
@@ -236,6 +242,7 @@ export interface FoodClassificationResult {
   suggestedQuantityAmount: number;
   suggestedQuantityUnit: string;
   clarifyingQuestions: string[];
+  visualInspection?: VisualInspectionSummary;
 }
 
 export interface AnalyzeFoodResponse {

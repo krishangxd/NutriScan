@@ -41,7 +41,10 @@ declare global {
   var __nutriPythonProc: ChildProcess | undefined;
   var __nutriPythonBaseUrl: string | undefined;
   var __nutriPythonReadyPromise: Promise<string> | undefined;
+  var __nutriPythonLastHealthyAt: number | undefined;
 }
+
+const LOCAL_HEALTH_CACHE_TTL_MS = 20_000;
 
 async function pingPythonHealth(baseUrl: string, timeoutMs = 1200): Promise<boolean> {
   try {
@@ -136,38 +139,50 @@ function findPython(): PythonCmd {
   );
 }
 
-async function ensurePythonBackendRunning(): Promise<string> {
+async function ensurePythonBackendRunning(forceRecheck = false): Promise<{
+  baseUrl: string;
+  isRemote: boolean;
+}> {
   const remoteUrl = getConfiguredRemoteUrl();
   if (remoteUrl) {
-    // Remote hosts (e.g. free tiers) can cold-start slowly, so allow a few longer attempts.
-    for (let i = 0; i < 3; i++) {
-      if (await pingPythonHealth(remoteUrl, 8000)) return remoteUrl;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    }
+    // Send directly to the remote backend without a redundant pre-flight /api/health round-trip
+    return { baseUrl: remoteUrl, isRemote: true };
   }
 
   // Vercel/serverless cannot run a long-lived local Python process.
   if (process.env.VERCEL) {
     throw new Error(
-      remoteUrl
-        ? `Remote Python backend (${remoteUrl}) is not responding. Check that it is running and that ${remoteUrl}/api/health returns ok.`
-        : 'PYTHON_BACKEND_URL is not set. Vercel cannot run backend/server.py; host it elsewhere (Render/Railway/Fly) and set PYTHON_BACKEND_URL in Vercel env vars.'
+      'PYTHON_BACKEND_URL is not set. Vercel cannot run backend/server.py; host it elsewhere (Render/Railway/Fly) and set PYTHON_BACKEND_URL in Vercel env vars.'
     );
+  }
+
+  const now = Date.now();
+  // Fast path: skip redundant localhost health ping if recently verified healthy
+  if (
+    !forceRecheck &&
+    globalThis.__nutriPythonBaseUrl &&
+    globalThis.__nutriPythonLastHealthyAt &&
+    now - globalThis.__nutriPythonLastHealthyAt < LOCAL_HEALTH_CACHE_TTL_MS
+  ) {
+    return { baseUrl: globalThis.__nutriPythonBaseUrl, isRemote: false };
   }
 
   // Reuse already-running local Python backend if healthy
   if (
+    !forceRecheck &&
     globalThis.__nutriPythonBaseUrl &&
     (await pingPythonHealth(globalThis.__nutriPythonBaseUrl))
   ) {
-    return globalThis.__nutriPythonBaseUrl;
+    globalThis.__nutriPythonLastHealthyAt = Date.now();
+    return { baseUrl: globalThis.__nutriPythonBaseUrl, isRemote: false };
   }
 
   // Also check preferred port in case a standalone instance is already healthy there
   const preferredUrl = `http://127.0.0.1:${PREFERRED_PYTHON_PORT}`;
   if (await pingPythonHealth(preferredUrl)) {
     globalThis.__nutriPythonBaseUrl = preferredUrl;
-    return preferredUrl;
+    globalThis.__nutriPythonLastHealthyAt = Date.now();
+    return { baseUrl: preferredUrl, isRemote: false };
   }
 
   if (!globalThis.__nutriPythonReadyPromise) {
@@ -217,6 +232,7 @@ async function ensurePythonBackendRunning(): Promise<string> {
           globalThis.__nutriPythonProc = undefined;
           globalThis.__nutriPythonBaseUrl = undefined;
           globalThis.__nutriPythonReadyPromise = undefined;
+          globalThis.__nutriPythonLastHealthyAt = undefined;
         }
       });
 
@@ -227,6 +243,7 @@ async function ensurePythonBackendRunning(): Promise<string> {
         if (proc.exitCode !== null || spawnError) break;
         if (await pingPythonHealth(baseUrl)) {
           globalThis.__nutriPythonBaseUrl = baseUrl;
+          globalThis.__nutriPythonLastHealthyAt = Date.now();
           return baseUrl;
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -243,7 +260,22 @@ async function ensurePythonBackendRunning(): Promise<string> {
     });
   }
 
-  return globalThis.__nutriPythonReadyPromise;
+  const baseUrl = await globalThis.__nutriPythonReadyPromise;
+  return { baseUrl, isRemote: false };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function proxyToPythonBackend(
@@ -251,7 +283,6 @@ export async function proxyToPythonBackend(
   targetPath: string
 ): Promise<NextResponse> {
   try {
-    const baseUrl = await ensurePythonBackendRunning();
     const method = req.method.toUpperCase();
     const forwardedFor =
       req.headers.get('x-forwarded-for') ||
@@ -274,12 +305,54 @@ export async function proxyToPythonBackend(
       headers['Content-Type'] = 'application/json';
     }
 
-    const upstream = await fetch(`${baseUrl}${targetPath}`, {
-      method,
-      headers,
-      body: bodyText,
-      cache: 'no-store',
-    });
+    let { baseUrl, isRemote } = await ensurePythonBackendRunning(false);
+    const timeoutMs = targetPath === '/api/health' ? 12_000 : 45_000;
+
+    let upstream: Response;
+    try {
+      upstream = await fetchWithTimeout(
+        `${baseUrl}${targetPath}`,
+        { method, headers, body: bodyText, cache: 'no-store' },
+        timeoutMs
+      );
+      if (isRemote && (upstream.status === 502 || upstream.status === 503 || upstream.status === 504)) {
+        // One quick retry for cold-starting Render/Fly dynos
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        upstream = await fetchWithTimeout(
+          `${baseUrl}${targetPath}`,
+          { method, headers, body: bodyText, cache: 'no-store' },
+          timeoutMs
+        );
+      }
+    } catch (firstErr) {
+      if (!isRemote) {
+        // Local embedded backend may have restarted; invalidate health cache and retry once
+        globalThis.__nutriPythonLastHealthyAt = undefined;
+        const restarted = await ensurePythonBackendRunning(true);
+        baseUrl = restarted.baseUrl;
+        upstream = await fetchWithTimeout(
+          `${baseUrl}${targetPath}`,
+          { method, headers, body: bodyText, cache: 'no-store' },
+          timeoutMs
+        );
+      } else {
+        // Remote backend may be waking up from sleep; retry once briefly
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          upstream = await fetchWithTimeout(
+            `${baseUrl}${targetPath}`,
+            { method, headers, body: bodyText, cache: 'no-store' },
+            timeoutMs
+          );
+        } catch {
+          throw firstErr;
+        }
+      }
+    }
+
+    if (!isRemote && upstream.ok) {
+      globalThis.__nutriPythonLastHealthyAt = Date.now();
+    }
 
     const responseText = await upstream.text();
     let parsed: unknown;
@@ -297,10 +370,14 @@ export async function proxyToPythonBackend(
     }
     return nextRes;
   } catch (error) {
-    const message =
-      error instanceof Error
+    const isAbort =
+      error instanceof Error &&
+      (error.name === 'AbortError' || error.message.toLowerCase().includes('abort'));
+    const message = isAbort
+      ? 'The analysis service took too long to respond (it may be waking up). Please tap retry.'
+      : error instanceof Error
         ? error.message
         : 'Unable to reach the Python backend service right now.';
-    return NextResponse.json({ error: message }, { status: 503 });
+    return NextResponse.json({ error: message }, { status: isAbort ? 504 : 503 });
   }
 }

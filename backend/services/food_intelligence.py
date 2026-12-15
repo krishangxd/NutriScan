@@ -90,6 +90,9 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
             "suggestedQuantityAmount": {"type": "STRING"},
             "suggestedQuantityUnit": {"type": "STRING"},
             "clarifyingQuestions": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "visibleConditionSummary": {"type": "STRING"},
+            "abnormalities": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "hasConcerningVisualCues": {"type": "BOOLEAN"},
         },
         "required": [
             "isFoodDetected",
@@ -101,25 +104,30 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
             "suggestedQuantityAmount",
             "suggestedQuantityUnit",
             "clarifyingQuestions",
+            "visibleConditionSummary",
+            "abnormalities",
+            "hasConcerningVisualCues",
         ],
     }
 
     parsed = generate_json_with_retry(
         parts=[
-            {"inlineData": {"mimeType": mime_type, "data": image_base64}},
             {
                 "text": (
-                    "Identify the primary food item visible in this photo concisely. "
-                    "Do NOT assess food safety. If no food is visible, set isFoodDetected to false. "
+                    "Identify the primary food item visible in this photo AND briefly describe its observable outer surface condition. "
+                    "Do NOT claim guaranteed food safety. If no food is visible, set isFoodDetected to false. "
                     "Pick detectedCategory from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
-                    "Suggest storage location (Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf) "
-                    "and 2 short context questions."
+                    "Pick suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
+                    "In visibleConditionSummary, concisely report observable surface traits (color, ripeness, bruising, wilting, spots, mold-like fuzz, sliminess). "
+                    "List any visible blemishes or spoilage cues in abnormalities (or empty array if none), and set hasConcerningVisualCues=true only if mold, rot, sliminess, or severe spoilage is visible."
                 )
             },
+            {"inlineData": {"mimeType": mime_type, "data": image_base64}},
         ],
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
+        max_completion_tokens=600,
     )
 
     if not isinstance(parsed, dict):
@@ -135,6 +143,20 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
 
     alternatives = parsed.get("alternativeCandidates")
     questions = parsed.get("clarifyingQuestions")
+    raw_abnormalities = parsed.get("abnormalities")
+    abnormalities = (
+        [str(x).strip()[:120] for x in raw_abnormalities[:8] if str(x).strip()]
+        if isinstance(raw_abnormalities, list)
+        else []
+    )
+    visible_summary = str(
+        parsed.get("visibleConditionSummary")
+        or "Surface appearance was reviewed under current lighting conditions."
+    )[:400]
+    lowered_abn = " ".join(abnormalities).lower()
+    has_concerning = bool(parsed.get("hasConcerningVisualCues")) or bool(
+        re.search(r"mold|mould|fuzz|rot|spoil|slime|decay", lowered_abn)
+    )
 
     return {
         "isFoodDetected": bool(parsed.get("isFoodDetected")),
@@ -154,6 +176,11 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
         "clarifyingQuestions": [str(x) for x in questions[:3]]
         if isinstance(questions, list) and questions
         else ["When was this food purchased?", "Has the package been opened?"],
+        "visualInspection": {
+            "visibleConditionSummary": visible_summary,
+            "abnormalities": abnormalities,
+            "hasConcerningVisualCues": has_concerning,
+        },
     }
 
 
@@ -212,13 +239,14 @@ def evaluate_uncertainty(
 
 def analyze_food_comprehensive(
     *,
-    image_base64: str,
-    mime_type: str,
+    image_base64: str | None = None,
+    mime_type: str | None = None,
     confirmed_food_name: str,
     confirmed_category: str,
     classification_confidence: float = 75,
     medical_conditions: list[str] | None = None,
     user_context: dict[str, Any] | None = None,
+    visual_inspection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     category = normalize_category(confirmed_category)
     context = user_context or {}
@@ -228,16 +256,47 @@ def analyze_food_comprehensive(
         else DEFAULT_MEDICAL_CONDITIONS
     )
 
-    context_lines = "\n".join(
-        [
-            f"Food: {confirmed_food_name} ({category})",
-            f"Purchase date: {context.get('purchaseDate') or 'Not provided'}",
-            f"Opening date: {context.get('openingDate') or 'Not provided / Unopened'}",
-            f"Storage location: {context.get('storageLocation') or 'Not provided'}",
-            f"Storage conditions: {context.get('storageConditions') or 'Not provided'}",
-            f"Medical conditions to evaluate: {', '.join(conditions)}",
-        ]
+    has_precomputed_visual = isinstance(visual_inspection, dict) and bool(
+        str(visual_inspection.get("visibleConditionSummary") or "").strip()
     )
+
+    visual_summary_in = (
+        str(visual_inspection.get("visibleConditionSummary") or "").strip()[:400]
+        if has_precomputed_visual and isinstance(visual_inspection, dict)
+        else ""
+    )
+    visual_abnormalities_in = (
+        [
+            str(x).strip()[:120]
+            for x in (visual_inspection.get("abnormalities") or [])
+            if str(x).strip()
+        ][:8]
+        if has_precomputed_visual and isinstance(visual_inspection, dict)
+        else []
+    )
+    visual_concern_in = (
+        bool(visual_inspection.get("hasConcerningVisualCues"))
+        if has_precomputed_visual and isinstance(visual_inspection, dict)
+        else False
+    )
+
+    context_rows = [
+        f"Food: {confirmed_food_name} ({category})",
+        f"Purchase date: {context.get('purchaseDate') or 'Not provided'}",
+        f"Opening date: {context.get('openingDate') or 'Not provided / Unopened'}",
+        f"Storage location: {context.get('storageLocation') or 'Not provided'}",
+        f"Storage conditions: {context.get('storageConditions') or 'Not provided'}",
+        f"Medical conditions to evaluate: {', '.join(conditions)}",
+    ]
+    if has_precomputed_visual:
+        context_rows.append(f"Visual inspection summary from photo: {visual_summary_in}")
+        context_rows.append(
+            f"Visible abnormalities observed: {', '.join(visual_abnormalities_in) if visual_abnormalities_in else 'None reported'}"
+        )
+        context_rows.append(
+            f"Concerning visual spoilage cues flagged: {'Yes' if visual_concern_in else 'No'}"
+        )
+    context_lines = "\n".join(context_rows)
 
     schema = {
         "type": "OBJECT",
@@ -302,7 +361,7 @@ def analyze_food_comprehensive(
         ],
     }
 
-    prompt = f"""Perform a concise, factual visual inspection, freshness window estimate, approximate nutrient estimate, and informational medical-condition suitability check for this food.
+    prompt = f"""Perform a concise, factual freshness window estimate, approximate nutrient estimate, and informational medical-condition suitability check for this food.
 
 Context:
 {context_lines}
@@ -313,14 +372,21 @@ STRICT SAFETY & ACCURACY RULES:
 3. Approximate Nutrients: Provide realistic approximate macros per standard serving (e.g., "per 100g" or "per 1 medium item") plus 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
 4. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason (e.g., glycemic load, sodium, potassium, purines, saturated fat, gluten, acidity). Never diagnose or tell users to stop medication."""
 
-    parsed = generate_json_with_retry(
-        parts=[
-            {"inlineData": {"mimeType": mime_type, "data": image_base64}},
+    # Fast path: reuse Step 1 visual inspection on Groq's ultra-fast text LPU without re-uploading the photo!
+    if has_precomputed_visual or not image_base64:
+        parts: list[dict[str, Any]] = [{"text": prompt}]
+    else:
+        parts = [
             {"text": prompt},
-        ],
+            {"inlineData": {"mimeType": mime_type or "image/jpeg", "data": image_base64}},
+        ]
+
+    parsed = generate_json_with_retry(
+        parts=parts,
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
+        max_completion_tokens=1250,
     )
 
     if not isinstance(parsed, dict):
@@ -328,12 +394,14 @@ STRICT SAFETY & ACCURACY RULES:
 
     abnormalities = [
         str(x).strip()
-        for x in (parsed.get("abnormalities") or [])
+        for x in (parsed.get("abnormalities") or visual_abnormalities_in)
         if str(x).strip()
     ][:10]
     lowered = " ".join(abnormalities).lower()
-    hard_concern = bool(parsed.get("hasConcerningVisualCues")) or bool(
-        re.search(r"mold|mould|fuzz|rot|spoil|slime|decay", lowered)
+    hard_concern = (
+        bool(parsed.get("hasConcerningVisualCues"))
+        or visual_concern_in
+        or bool(re.search(r"mold|mould|fuzz|rot|spoil|slime|decay", lowered))
     )
 
     raw_suitability = str(parsed.get("suitabilityStatus") or "")
@@ -403,6 +471,7 @@ STRICT SAFETY & ACCURACY RULES:
     return {
         "visibleCondition": str(
             parsed.get("visibleConditionSummary")
+            or visual_summary_in
             or "Surface appearance was reviewed under current lighting conditions."
         )[:500],
         "abnormalities": abnormalities,
@@ -465,6 +534,7 @@ def check_food_for_condition(
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
+        max_completion_tokens=300,
     )
     if not isinstance(parsed, dict):
         parsed = {}

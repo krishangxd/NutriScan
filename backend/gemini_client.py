@@ -23,15 +23,20 @@ from urllib.parse import urlparse
 DEFAULT_AI_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
 NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "llama-3.3-70b-versatile").strip()
 NUTRISCAN_VISION_MODEL = (
-    os.environ.get("AI_VISION_MODEL") or "qwen/qwen3.8-27b"
+    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-scout-17b-16e-instruct"
 ).strip()
 NUTRISCAN_FALLBACK_MODEL = (
     os.environ.get("AI_FALLBACK_MODEL") or "llama-3.1-8b-instant"
 ).strip()
 NUTRISCAN_VISION_FALLBACK_MODEL = (
     os.environ.get("AI_VISION_FALLBACK_MODEL")
-    or "meta-llama/llama-4-scout-17b-16e-instruct"
+    or "meta-llama/llama-4-maverick-17b-128e-instruct"
 ).strip()
+_DEFAULT_VISION_CHAIN = (
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "qwen/qwen3.8-27b",
+)
 USER_AGENT = "NutriScan-Python/1.0 (Groq-OpenAI-Compatible)"
 POOL_MAX_SIZE = max(16, min(512, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "128"))))
 
@@ -43,13 +48,51 @@ _PLACEHOLDER_KEYS = {
     "REPLACE_ME",
 }
 
+# Process-local caches so dead/unsupported models or parameter quirks never waste repeated round-trips
+_MODEL_STATE_LOCK = threading.Lock()
+_UNAVAILABLE_MODELS: dict[str, float] = {}  # model_id -> monotonic expiry
+_NO_JSON_MODE_MODELS: set[str] = set()
+_NO_REASONING_PARAM_MODELS: set[str] = set()
+_UNAVAILABLE_MODEL_TTL_S = 600.0
+
+
+def _mark_model_unavailable(model: str) -> None:
+    with _MODEL_STATE_LOCK:
+        _UNAVAILABLE_MODELS[model] = time.monotonic() + _UNAVAILABLE_MODEL_TTL_S
+
+
+def _is_model_marked_unavailable(model: str) -> bool:
+    now = time.monotonic()
+    with _MODEL_STATE_LOCK:
+        exp = _UNAVAILABLE_MODELS.get(model)
+        if exp is None:
+            return False
+        if exp < now:
+            del _UNAVAILABLE_MODELS[model]
+            return False
+        return True
+
+
+def _clear_model_state_caches() -> None:
+    with _MODEL_STATE_LOCK:
+        _UNAVAILABLE_MODELS.clear()
+        _NO_JSON_MODE_MODELS.clear()
+        _NO_REASONING_PARAM_MODELS.clear()
+
 
 class GeminiServiceError(Exception):
-    def __init__(self, message: str, status_code: int = 500, retryable: bool = False):
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 500,
+        retryable: bool = False,
+        model_unavailable: bool = False,
+    ):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.retryable = retryable
+        self.model_unavailable = model_unavailable
 
 
 def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
@@ -142,7 +185,7 @@ def _get_api_key() -> str:
 class _HTTPSConnectionPool:
     """Thread-safe pool of reusable TLS connections keyed by host:port."""
 
-    def __init__(self, maxsize: int = 128, timeout: float = 55.0):
+    def __init__(self, maxsize: int = 128, timeout: float = 30.0):
         self._maxsize = maxsize
         self._timeout = timeout
         self._ssl_context = ssl.create_default_context()
@@ -187,7 +230,7 @@ class _HTTPSConnectionPool:
             pass
 
 
-_CONNECTION_POOL = _HTTPSConnectionPool(maxsize=POOL_MAX_SIZE, timeout=55.0)
+_CONNECTION_POOL = _HTTPSConnectionPool(maxsize=POOL_MAX_SIZE, timeout=30.0)
 
 
 def _normalize_schema(node: Any) -> Any:
@@ -218,6 +261,10 @@ def _convert_parts_to_openai_content(
         return False, "\n\n".join(texts)
 
     content_blocks: list[dict[str, Any]] = []
+    # Put text instruction before image_url for consistent vision-model following across Llama 4 & Qwen
+    for part in parts:
+        if isinstance(part, dict) and part.get("text"):
+            content_blocks.append({"type": "text", "text": str(part["text"])})
     for part in parts:
         if not isinstance(part, dict):
             continue
@@ -231,8 +278,6 @@ def _convert_parts_to_openai_content(
                     "image_url": {"url": f"data:{mime};base64,{data}"},
                 }
             )
-        elif part.get("text"):
-            content_blocks.append({"type": "text", "text": str(part["text"])})
     return True, content_blocks
 
 
@@ -275,16 +320,25 @@ def _is_transient_error(code: int, status_str: str, message: str) -> bool:
 
 def _is_model_unavailable_error(code: int, message: str) -> bool:
     msg = message.lower()
-    return code in (400, 404) and (
-        "model" in msg
-        and (
+    if code == 404:
+        return True
+    if code in (400, 403):
+        if "model" in msg and (
             "not found" in msg
             or "does not exist" in msg
             or "decommissioned" in msg
+            or "deprecated" in msg
             or "unsupported" in msg
             or "not available" in msg
-        )
-    )
+            or "do not have access" in msg
+            or "not enabled" in msg
+        ):
+            return True
+        if ("image_url" in msg or "vision" in msg or "multimodal" in msg or "image input" in msg) and (
+            "not support" in msg or "unsupported" in msg or "invalid" in msg
+        ):
+            return True
+    return False
 
 
 def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServiceError:
@@ -300,6 +354,13 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
             status_code=429,
             retryable=True,
         )
+    if _is_model_unavailable_error(code, message):
+        return GeminiServiceError(
+            f"Requested Groq model is unavailable: {message}",
+            status_code=502,
+            retryable=True,
+            model_unavailable=True,
+        )
     if (
         code in (401, 403)
         or status_str in ("AUTHENTICATION_ERROR", "PERMISSION_DENIED")
@@ -311,12 +372,6 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
             "Your Groq API key could not be authorized. Please verify GROQ_API_KEY in Settings > Secrets.",
             status_code=403,
             retryable=False,
-        )
-    if _is_model_unavailable_error(code, message):
-        return GeminiServiceError(
-            f"Requested Groq model is unavailable: {message}",
-            status_code=502,
-            retryable=True,
         )
     safe_status = code if 400 <= code < 600 else 500
     return GeminiServiceError(
@@ -403,19 +458,27 @@ def _single_chat_completion_request(
     model: str,
     messages: list[dict[str, Any]],
     api_key: str,
+    max_completion_tokens: int = 2048,
     use_json_mode: bool = True,
     disable_reasoning: bool = True,
 ) -> str:
+    with _MODEL_STATE_LOCK:
+        effective_json_mode = use_json_mode and (model not in _NO_JSON_MODE_MODELS)
+        effective_disable_reasoning = (
+            disable_reasoning
+            and "qwen" in model.lower()
+            and (model not in _NO_REASONING_PARAM_MODELS)
+        )
+
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "temperature": 0.1,
-        "max_completion_tokens": 4096,
+        "max_completion_tokens": max(256, min(4096, int(max_completion_tokens))),
     }
-    if use_json_mode:
+    if effective_json_mode:
         payload["response_format"] = {"type": "json_object"}
-    # Qwen3 reasoning models on Groq default to <think> mode; set reasoning_effort=none for clean fast JSON
-    if disable_reasoning and "qwen" in model.lower():
+    if effective_disable_reasoning:
         payload["reasoning_effort"] = "none"
 
     body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -445,8 +508,10 @@ def _single_chat_completion_request(
 
     lower_err = raw_text.lower()
 
-    # If model rejects reasoning_effort parameter, retry immediately without it
-    if status_code == 400 and disable_reasoning and "reasoning_effort" in lower_err:
+    # If model rejects reasoning_effort parameter, cache that quirk and retry immediately without it
+    if status_code == 400 and effective_disable_reasoning and "reasoning_effort" in lower_err:
+        with _MODEL_STATE_LOCK:
+            _NO_REASONING_PARAM_MODELS.add(model)
         return _single_chat_completion_request(
             host=host,
             port=port,
@@ -454,12 +519,13 @@ def _single_chat_completion_request(
             model=model,
             messages=messages,
             api_key=api_key,
-            use_json_mode=use_json_mode,
+            max_completion_tokens=max_completion_tokens,
+            use_json_mode=effective_json_mode,
             disable_reasoning=False,
         )
 
-    # On json_validate_failed, try recovering valid JSON from failed_generation first, then retry without response_format
-    if status_code == 400 and use_json_mode and (
+    # On json_validate_failed / response_format rejection, recover failed_generation first, else retry without response_format
+    if status_code == 400 and effective_json_mode and (
         "response_format" in lower_err or "json_validate_failed" in lower_err
     ):
         failed_gen = _extract_failed_generation(raw_text)
@@ -469,6 +535,9 @@ def _single_chat_completion_request(
                 return json.dumps(recovered, separators=(",", ":"))
             except json.JSONDecodeError:
                 pass
+        if "response_format" in lower_err:
+            with _MODEL_STATE_LOCK:
+                _NO_JSON_MODE_MODELS.add(model)
         return _single_chat_completion_request(
             host=host,
             port=port,
@@ -476,8 +545,9 @@ def _single_chat_completion_request(
             model=model,
             messages=messages,
             api_key=api_key,
+            max_completion_tokens=max_completion_tokens,
             use_json_mode=False,
-            disable_reasoning=disable_reasoning,
+            disable_reasoning=effective_disable_reasoning,
         )
 
     if status_code >= 400:
@@ -523,34 +593,53 @@ def _single_chat_completion_request(
     return joined
 
 
+def _build_model_candidates(has_image: bool, requested_model: str) -> list[str]:
+    ordered: list[str] = []
+
+    def _add(m: str) -> None:
+        cleaned = (m or "").strip()
+        if cleaned and not cleaned.startswith("free/") and cleaned not in ordered:
+            ordered.append(cleaned)
+
+    if has_image:
+        _add(_pick_groq_model("AI_VISION_MODEL", NUTRISCAN_VISION_MODEL))
+        _add(_pick_groq_model("AI_VISION_FALLBACK_MODEL", NUTRISCAN_VISION_FALLBACK_MODEL))
+        for default_vm in _DEFAULT_VISION_CHAIN:
+            _add(default_vm)
+    else:
+        _add(
+            _pick_groq_model(
+                "AI_MODEL",
+                requested_model
+                if (requested_model and not requested_model.startswith("free/"))
+                else "llama-3.3-70b-versatile",
+            )
+        )
+        _add(_pick_groq_model("AI_FALLBACK_MODEL", "llama-3.1-8b-instant"))
+
+    # Prefer models not recently marked unavailable; keep unavailable ones at the tail as last resort
+    healthy = [m for m in ordered if not _is_model_marked_unavailable(m)]
+    return healthy if healthy else ordered
+
+
 def generate_json_with_retry(
     *,
     parts: list[dict[str, Any]],
     response_schema: dict[str, Any],
     model: str = NUTRISCAN_AI_MODEL,
     thinking_level: str = "LOW",  # noqa: ARG001 - kept for call-site compatibility
+    max_completion_tokens: int = 2048,
 ) -> Any:
     """
     Calls Groq OpenAI-compatible /chat/completions at https://api.groq.com/openai/v1/chat/completions
     with automatic vision-model routing for image scans, strict JSON schema instructions,
-    exponential backoff retries, and fallback model switching.
+    fast dead-model skipping, and fallback model switching.
     """
     api_key = _get_api_key()
     _, host, port, endpoint_path = _validate_base_url(get_ai_base_url())
 
     has_image, user_content = _convert_parts_to_openai_content(parts)
-
-    if has_image:
-        primary_model = _pick_groq_model("AI_VISION_MODEL", "qwen/qwen3.8-27b")
-        fallback_model = _pick_groq_model(
-            "AI_VISION_FALLBACK_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"
-        )
-    else:
-        primary_model = _pick_groq_model(
-            "AI_MODEL",
-            model if (model and not model.startswith("free/")) else "llama-3.3-70b-versatile",
-        )
-        fallback_model = _pick_groq_model("AI_FALLBACK_MODEL", "llama-3.1-8b-instant")
+    candidate_models = _build_model_candidates(has_image, model)
 
     normalized_schema = _normalize_schema(response_schema)
     schema_json = json.dumps(normalized_schema, separators=(",", ":"))
@@ -565,46 +654,47 @@ def generate_json_with_retry(
         {"role": "user", "content": user_content},
     ]
 
-    attempts: list[tuple[str, float]] = [
-        (primary_model, 0.0),
-        (primary_model, 0.5),
-    ]
-    if fallback_model and fallback_model != primary_model:
-        attempts.extend(
-            [
-                (fallback_model, 0.25),
-                (fallback_model, 0.9),
-            ]
-        )
-
     last_error: GeminiServiceError | None = None
 
-    for attempt_model, delay_s in attempts:
-        if delay_s > 0:
-            time.sleep(delay_s + random.uniform(0.0, 0.2))
+    for idx, candidate_model in enumerate(candidate_models):
+        # Try each model once immediately; retry once ONLY on transient network/5xx errors (never on 404/unavailable)
+        max_tries_for_model = 2 if idx == 0 else 1
+        for try_num in range(max_tries_for_model):
+            if try_num > 0:
+                time.sleep(0.35 + random.uniform(0.0, 0.15))
 
-        try:
-            text = _single_chat_completion_request(
-                host=host,
-                port=port,
-                endpoint_path=endpoint_path,
-                model=attempt_model,
-                messages=messages,
-                api_key=api_key,
-                use_json_mode=True,
-                disable_reasoning=True,
-            )
-            return _parse_json_object(text)
-        except json.JSONDecodeError:
-            last_error = GeminiServiceError(
-                "Groq AI returned invalid structured data. Please retry.",
-                status_code=502,
-                retryable=True,
-            )
-        except GeminiServiceError as err:
-            last_error = err
-            if not err.retryable:
-                raise
+            try:
+                text = _single_chat_completion_request(
+                    host=host,
+                    port=port,
+                    endpoint_path=endpoint_path,
+                    model=candidate_model,
+                    messages=messages,
+                    api_key=api_key,
+                    max_completion_tokens=max_completion_tokens,
+                    use_json_mode=True,
+                    disable_reasoning=True,
+                )
+                return _parse_json_object(text)
+            except json.JSONDecodeError:
+                last_error = GeminiServiceError(
+                    "Groq AI returned invalid structured data. Please retry.",
+                    status_code=502,
+                    retryable=True,
+                )
+                # Move quickly to fallback model instead of stalling on same model
+                break
+            except GeminiServiceError as err:
+                last_error = err
+                if err.model_unavailable:
+                    _mark_model_unavailable(candidate_model)
+                    # Immediately advance to next fallback model with zero sleep
+                    break
+                if err.status_code == 429:
+                    # Rate-limited on this model: immediately try next model (different model quota bucket)
+                    break
+                if not err.retryable:
+                    raise
 
     if last_error is not None:
         raise last_error

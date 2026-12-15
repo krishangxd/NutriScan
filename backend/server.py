@@ -591,11 +591,26 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         food_name = str(body.get("confirmedFoodName") or "").strip()
         category = str(body.get("confirmedCategory") or "").strip()
 
+        raw_visual = body.get("visualInspection")
+        visual_inspection: dict[str, Any] | None = None
+        if isinstance(raw_visual, dict) and str(raw_visual.get("visibleConditionSummary") or "").strip():
+            raw_abn = raw_visual.get("abnormalities")
+            visual_inspection = {
+                "visibleConditionSummary": str(raw_visual.get("visibleConditionSummary") or "").strip()[:400],
+                "abnormalities": [
+                    str(x).strip()[:120] for x in (raw_abn[:8] if isinstance(raw_abn, list) else []) if str(x).strip()
+                ],
+                "hasConcerningVisualCues": bool(raw_visual.get("hasConcerningVisualCues")),
+            }
+
+        has_valid_image = (
+            isinstance(image_base64, str)
+            and 64 <= len(image_base64) <= 7_000_000
+            and mime_type in ALLOWED_MIME_TYPES
+        )
+
         if (
-            not isinstance(image_base64, str)
-            or len(image_base64) < 64
-            or len(image_base64) > 7_000_000
-            or mime_type not in ALLOWED_MIME_TYPES
+            (not visual_inspection and not has_valid_image)
             or not food_name
             or len(food_name) > 120
             or not category
@@ -626,15 +641,38 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 "storageConditions": str(raw_ctx.get("storageConditions") or "")[:240] or None,
             }
 
-        analysis = analyze_food_comprehensive(
-            image_base64=image_base64,
-            mime_type=mime_type,
-            confirmed_food_name=food_name,
-            confirmed_category=category,
-            classification_confidence=conf_num,
-            medical_conditions=conditions,
-            user_context=user_ctx,
+        cache_key = _hash_key(
+            "analyze",
+            food_name.lower(),
+            category.lower(),
+            int(round(conf_num)),
+            json.dumps(conditions or [], sort_keys=True),
+            json.dumps(user_ctx, sort_keys=True),
+            json.dumps(visual_inspection, sort_keys=True) if visual_inspection else (image_base64 or ""),
         )
+        cached = _RESPONSE_CACHE.get(cache_key)
+        if cached is not None:
+            self._send_json(HTTPStatus.OK, {"analysis": cached})
+            return
+
+        def _compute_analyze() -> dict[str, Any]:
+            hit = _RESPONSE_CACHE.get(cache_key)
+            if hit is not None:
+                return hit
+            res = analyze_food_comprehensive(
+                image_base64=image_base64 if (has_valid_image and not visual_inspection) else None,
+                mime_type=mime_type if (has_valid_image and not visual_inspection) else None,
+                confirmed_food_name=food_name,
+                confirmed_category=category,
+                classification_confidence=conf_num,
+                medical_conditions=conditions,
+                user_context=user_ctx,
+                visual_inspection=visual_inspection,
+            )
+            _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=600.0)
+            return res
+
+        analysis = _SINGLE_FLIGHT.do(cache_key, _compute_analyze)
         self._send_json(HTTPStatus.OK, {"analysis": analysis})
 
     def _handle_medical_check(self, body: dict[str, Any]) -> None:
