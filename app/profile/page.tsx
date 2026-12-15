@@ -530,18 +530,6 @@ export default function ProfileSettingsPage() {
                 >
                   Terms of Service
                 </Link>
-                <Link
-                  href="/legal/cookies"
-                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
-                >
-                  Cookie Policy
-                </Link>
-                <Link
-                  href="/legal/compliance"
-                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
-                >
-                  SDK Audit &amp; Licenses
-                </Link>
               </div>
             </section>
 

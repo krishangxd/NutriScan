@@ -29,8 +29,6 @@ interface LegalLayoutProps {
 const LEGAL_NAV = [
   { href: '/legal/privacy', label: 'Privacy Policy' },
   { href: '/legal/terms', label: 'Terms of Service' },
-  { href: '/legal/cookies', label: 'Cookie Policy' },
-  { href: '/legal/compliance', label: 'Business, SDKs & Licenses' },
   { href: '/data-deletion', label: 'Data Deletion' },
 ];
 

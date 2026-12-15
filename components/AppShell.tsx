@@ -23,7 +23,6 @@ import { useNutriScan } from './NutriScanProvider';
 import { SiteUtilities } from './SiteUtilities';
 import {
   BUSINESS_DETAILS,
-  resetCookieConsent,
   SITE_CONTACT_EMAIL,
   SITE_LAST_UPDATED,
 } from '@/src/lib/utm';
@@ -442,25 +441,9 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
                   <Link href="/legal/terms" className="hover:underline underline-offset-4">
                     Terms of Service
                   </Link>
-                  <Link href="/legal/cookies" className="hover:underline underline-offset-4">
-                    Cookie Policy
-                  </Link>
-                  <Link href="/legal/compliance" className="hover:underline underline-offset-4">
-                    Business &amp; SDK Audit
-                  </Link>
                   <Link href="/data-deletion" className="hover:underline underline-offset-4">
                     Data Deletion
                   </Link>
-                  <button
-                    type="button"
-                    onClick={resetCookieConsent}
-                    className="hover:underline underline-offset-4 cursor-pointer"
-                  >
-                    Cookie Settings
-                  </button>
-                  <a href="/sitemap.xml" className="hover:underline underline-offset-4">
-                    Sitemap
-                  </a>
                 </div>
               </div>
             </div>

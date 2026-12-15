@@ -46,6 +46,7 @@ from backend.services.admin_auth import (  # noqa: E402
 from backend.services.barcode_intelligence import (  # noqa: E402
     BarcodeNotFoundError,
     clean_barcode,
+    lookup_barcode_from_image,
     lookup_barcode_product,
 )
 from backend.services.compliance import (  # noqa: E402
@@ -592,7 +593,6 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"classification": result})
 
     def _handle_barcode_lookup(self, body: dict[str, Any]) -> None:
-        barcode = clean_barcode(body.get("barcode"))
         raw_conditions = body.get("medicalConditions")
         conditions = (
             [str(c).strip()[:60] for c in raw_conditions[:10] if str(c).strip()]
@@ -600,22 +600,60 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             else None
         )
 
-        cache_key = _hash_key("barcode", barcode, json.dumps(conditions or [], sort_keys=True))
-        cached = _RESPONSE_CACHE.get(cache_key)
-        if cached is not None:
-            self._send_json(HTTPStatus.OK, {"product": cached})
+        raw_barcode = body.get("barcode")
+        image_base64 = body.get("imageBase64")
+        mime_type = body.get("mimeType")
+
+        if raw_barcode is not None and str(raw_barcode).strip():
+            barcode = clean_barcode(raw_barcode)
+            cache_key = _hash_key("barcode", barcode, json.dumps(conditions or [], sort_keys=True))
+            cached = _RESPONSE_CACHE.get(cache_key)
+            if cached is not None:
+                self._send_json(HTTPStatus.OK, {"product": cached})
+                return
+
+            def _compute_barcode() -> dict[str, Any]:
+                hit = _RESPONSE_CACHE.get(cache_key)
+                if hit is not None:
+                    return hit
+                res = lookup_barcode_product(barcode=barcode, medical_conditions=conditions)
+                _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
+                return res
+
+            product = _SINGLE_FLIGHT.do(cache_key, _compute_barcode)
+            self._send_json(HTTPStatus.OK, {"product": product})
             return
 
-        def _compute_barcode() -> dict[str, Any]:
-            hit = _RESPONSE_CACHE.get(cache_key)
-            if hit is not None:
-                return hit
-            res = lookup_barcode_product(barcode=barcode, medical_conditions=conditions)
-            _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
-            return res
+        if (
+            isinstance(image_base64, str)
+            and 64 <= len(image_base64) <= 7_000_000
+            and mime_type in ALLOWED_MIME_TYPES
+        ):
+            cache_key = _hash_key(
+                "barcode-img", mime_type, image_base64, json.dumps(conditions or [], sort_keys=True)
+            )
+            cached = _RESPONSE_CACHE.get(cache_key)
+            if cached is not None:
+                self._send_json(HTTPStatus.OK, {"product": cached})
+                return
 
-        product = _SINGLE_FLIGHT.do(cache_key, _compute_barcode)
-        self._send_json(HTTPStatus.OK, {"product": product})
+            def _compute_barcode_img() -> dict[str, Any]:
+                hit = _RESPONSE_CACHE.get(cache_key)
+                if hit is not None:
+                    return hit
+                res = lookup_barcode_from_image(
+                    image_base64=image_base64,
+                    mime_type=mime_type,
+                    medical_conditions=conditions,
+                )
+                _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=900.0)
+                return res
+
+            product = _SINGLE_FLIGHT.do(cache_key, _compute_barcode_img)
+            self._send_json(HTTPStatus.OK, {"product": product})
+            return
+
+        raise ValueError("Please provide a valid 6 to 14 digit product barcode or a barcode photo.")
 
     def _handle_analyze(self, body: dict[str, Any]) -> None:
         image_base64 = body.get("imageBase64")

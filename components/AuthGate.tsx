@@ -688,18 +688,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               <Link href="/legal/terms" className="hover:underline underline-offset-4">
                 Terms of Service
               </Link>
-              <Link href="/legal/cookies" className="hover:underline underline-offset-4">
-                Cookie Policy
-              </Link>
-              <Link href="/legal/compliance" className="hover:underline underline-offset-4">
-                Business &amp; SDK Audit
-              </Link>
               <Link href="/data-deletion" className="hover:underline underline-offset-4">
                 Data Deletion
               </Link>
-              <a href="/sitemap.xml" className="hover:underline underline-offset-4">
-                Sitemap
-              </a>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/30 dark:border-dark-outline-variant/30">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">

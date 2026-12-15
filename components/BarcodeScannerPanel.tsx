@@ -13,6 +13,7 @@ import {
   Package,
   RotateCcw,
   Save,
+  ScanLine,
   Search,
   ShieldAlert,
   Upload,
@@ -28,17 +29,20 @@ import {
 
 interface NativeBarcodeDetector {
   detect: (
-    source: HTMLVideoElement | HTMLImageElement | ImageBitmap
+    source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap
   ) => Promise<Array<{ rawValue?: string }>>;
 }
 
-interface WindowWithBarcodeDetector extends Window {
-  BarcodeDetector?: new (options?: {
-    formats?: string[];
-  }) => NativeBarcodeDetector;
+interface NativeBarcodeDetectorCtor {
+  new (options?: { formats?: string[] }): NativeBarcodeDetector;
+  getSupportedFormats?: () => Promise<string[]>;
 }
 
-const BARCODE_FORMATS = [
+interface WindowWithBarcodeDetector extends Window {
+  BarcodeDetector?: NativeBarcodeDetectorCtor;
+}
+
+const WANTED_BARCODE_FORMATS = [
   'ean_13',
   'ean_8',
   'upc_a',
@@ -47,6 +51,207 @@ const BARCODE_FORMATS = [
   'code_39',
   'itf',
 ];
+
+function extractNumericBarcode(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[\s\-().]+/g, '').trim();
+  return /^\d{6,14}$/.test(cleaned) ? cleaned : null;
+}
+
+async function createSupportedNativeDetector(): Promise<NativeBarcodeDetector | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as WindowWithBarcodeDetector;
+  const Ctor = win.BarcodeDetector;
+  if (typeof Ctor !== 'function') return null;
+
+  try {
+    let formats = WANTED_BARCODE_FORMATS;
+    if (typeof Ctor.getSupportedFormats === 'function') {
+      const supported = await Ctor.getSupportedFormats();
+      if (!Array.isArray(supported) || supported.length === 0) {
+        return null;
+      }
+      formats = WANTED_BARCODE_FORMATS.filter((f) => supported.includes(f));
+      // Require at least one standard retail barcode format
+      if (!formats.includes('ean_13') && !formats.includes('upc_a')) {
+        return null;
+      }
+    }
+    return new Ctor({ formats });
+  } catch {
+    return null;
+  }
+}
+
+async function createZxingReader() {
+  const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] =
+    await Promise.all([import('@zxing/browser'), import('@zxing/library')]);
+
+  const hints = new Map();
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+    BarcodeFormat.EAN_13,
+    BarcodeFormat.EAN_8,
+    BarcodeFormat.UPC_A,
+    BarcodeFormat.UPC_E,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.ITF,
+  ]);
+  hints.set(DecodeHintType.TRY_HARDER, true);
+
+  return new BrowserMultiFormatReader(hints);
+}
+
+function drawCroppedCanvas(
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
+  options?: {
+    crop?: { x: number; y: number; w: number; h: number };
+    rotate90?: boolean;
+    maxDim?: number;
+    highContrast?: boolean;
+  }
+): HTMLCanvasElement {
+  const crop = options?.crop ?? { x: 0, y: 0, w: srcW, h: srcH };
+  const maxDim = options?.maxDim ?? 1024;
+  const scale = Math.min(1, maxDim / Math.max(crop.w, crop.h, 1));
+  const targetW = Math.max(1, Math.round(crop.w * scale));
+  const targetH = Math.max(1, Math.round(crop.h * scale));
+
+  const canvas = document.createElement('canvas');
+  if (options?.rotate90) {
+    canvas.width = targetH;
+    canvas.height = targetW;
+  } else {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (options?.rotate90) {
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(
+      source,
+      crop.x,
+      crop.y,
+      crop.w,
+      crop.h,
+      -targetW / 2,
+      -targetH / 2,
+      targetW,
+      targetH
+    );
+  } else {
+    ctx.drawImage(
+      source,
+      crop.x,
+      crop.y,
+      crop.w,
+      crop.h,
+      0,
+      0,
+      targetW,
+      targetH
+    );
+  }
+
+  if (options?.highContrast) {
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      // Boost contrast around midpoint to sharpen dark bars on light packaging
+      const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.9 + 128));
+      data[i] = boosted;
+      data[i + 1] = boosted;
+      data[i + 2] = boosted;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  return canvas;
+}
+
+async function decodeCanvasMultiPass(
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
+  nativeDetector: NativeBarcodeDetector | null
+): Promise<string | null> {
+  // Pass 1: Native BarcodeDetector on full image (fastest when supported)
+  const fullCanvas = drawCroppedCanvas(source, srcW, srcH, { maxDim: 1100 });
+  if (nativeDetector) {
+    try {
+      const hits = await nativeDetector.detect(fullCanvas);
+      for (const hit of hits) {
+        const valid = extractNumericBarcode(hit.rawValue);
+        if (valid) return valid;
+      }
+    } catch {
+      // Fall through to ZXing
+    }
+  }
+
+  // Pass 2+: ZXing across full frame, center crop, 90° rotation, and contrast boost
+  try {
+    const reader = await createZxingReader();
+    const candidates: HTMLCanvasElement[] = [
+      fullCanvas,
+      // Center band crop (matches scanner guide box)
+      drawCroppedCanvas(source, srcW, srcH, {
+        crop: {
+          x: Math.round(srcW * 0.1),
+          y: Math.round(srcH * 0.22),
+          w: Math.round(srcW * 0.8),
+          h: Math.round(srcH * 0.56),
+        },
+        maxDim: 1000,
+      }),
+      // High-contrast full frame (fixes glossy/low-contrast wrappers)
+      drawCroppedCanvas(source, srcW, srcH, {
+        maxDim: 1000,
+        highContrast: true,
+      }),
+      // 90° rotated (fixes vertical barcodes on bottles & cans)
+      drawCroppedCanvas(source, srcW, srcH, {
+        maxDim: 1000,
+        rotate90: true,
+      }),
+    ];
+
+    for (const canvas of candidates) {
+      try {
+        const res = reader.decodeFromCanvas(canvas);
+        const valid = extractNumericBarcode(res?.getText());
+        if (valid) return valid;
+      } catch {
+        // NotFoundException on this orientation — try next candidate
+      }
+    }
+  } catch {
+    // Ignore ZXing initialization error and fall back to server vision
+  }
+
+  return null;
+}
+
+function canvasToCompressedJpegBase64(
+  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
+  srcW: number,
+  srcH: number
+): { base64: string; mimeType: 'image/jpeg' } {
+  const canvas = drawCroppedCanvas(source, srcW, srcH, { maxDim: 960 });
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  const base64 = dataUrl.split(',')[1] || '';
+  return { base64, mimeType: 'image/jpeg' };
+}
 
 function nutriScoreBadgeClass(grade: string): string {
   switch (grade) {
@@ -105,10 +310,10 @@ export function BarcodeScannerPanel() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const zxingControlsRef = useRef<{ stop: () => void } | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scanLockedRef = useRef(false);
+  const cameraReadyRef = useRef(false);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -116,23 +321,18 @@ export function BarcodeScannerPanel() {
 
   const [manualCode, setManualCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [statusLabel, setStatusLabel] = useState(
+    'Fetching product nutrition & ingredients...'
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [product, setProduct] = useState<BarcodeProductInfo | null>(null);
   const [servingView, setServingView] = useState<'100g' | 'serving'>('100g');
 
-  const stopBarcodeCamera = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (zxingControlsRef.current) {
-      try {
-        zxingControlsRef.current.stop();
-      } catch {
-        // ignore stop errors
-      }
-      zxingControlsRef.current = null;
+  const releaseCameraMedia = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -141,18 +341,23 @@ export function BarcodeScannerPanel() {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setCameraReady(false);
-    setCameraActive(false);
+    cameraReadyRef.current = false;
   }, []);
 
+  const stopBarcodeCamera = useCallback(() => {
+    releaseCameraMedia();
+    setCameraReady(false);
+    setCameraActive(false);
+  }, [releaseCameraMedia]);
+
   useEffect(() => {
-    return () => stopBarcodeCamera();
-  }, [stopBarcodeCamera]);
+    return () => releaseCameraMedia();
+  }, [releaseCameraMedia]);
 
   const lookupBarcode = useCallback(
     async (rawCode: string) => {
-      const cleaned = rawCode.replace(/[\s-]+/g, '').trim();
-      if (!/^\d{6,14}$/.test(cleaned)) {
+      const cleaned = extractNumericBarcode(rawCode);
+      if (!cleaned) {
         setError('Please enter or scan a valid 6 to 14 digit product barcode.');
         return;
       }
@@ -161,6 +366,7 @@ export function BarcodeScannerPanel() {
       setManualCode(cleaned);
       setError(null);
       setCameraError(null);
+      setStatusLabel(`Fetching nutrition & ingredients for ${cleaned}...`);
       setLoading(true);
       setServingView('100g');
 
@@ -189,156 +395,197 @@ export function BarcodeScannerPanel() {
     [nutritionProfile, stopBarcodeCamera]
   );
 
-  // Start live decoding once the <video> element mounts
+  const lookupBarcodeFromImagePayload = useCallback(
+    async (base64: string, mimeType: 'image/jpeg') => {
+      setError(null);
+      setCameraError(null);
+      setStatusLabel('Reading barcode & product label with AI vision...');
+      setLoading(true);
+      setServingView('100g');
+
+      try {
+        const res = await postAiJson<{ product: BarcodeProductInfo }>(
+          '/api/scanning/barcode',
+          {
+            imageBase64: base64,
+            mimeType,
+            medicalConditions: nutritionProfile?.medicalConditions ?? [],
+          },
+          35000
+        );
+        setManualCode(res.product.barcode || '');
+        setProduct(res.product);
+      } catch (err) {
+        setProduct(null);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read a barcode from that photo. Hold it closer or type the digits below.'
+        );
+      } finally {
+        setLoading(false);
+        scanLockedRef.current = false;
+      }
+    },
+    [nutritionProfile]
+  );
+
+  // Keep a ref to lookupBarcode so Firestore profile updates never restart an active camera
+  const lookupBarcodeRef = useRef(lookupBarcode);
   useEffect(() => {
-    if (!cameraActive || !videoRef.current) return;
+    lookupBarcodeRef.current = lookupBarcode;
+  }, [lookupBarcode]);
+
+  // Live camera stream & continuous barcode decoding
+  useEffect(() => {
+    if (!cameraActive) return;
     let cancelled = false;
     scanLockedRef.current = false;
+    cameraReadyRef.current = false;
 
-    const startDecoder = async () => {
+    const startCameraAndScan = async () => {
       const video = videoRef.current;
       if (!video) return;
 
-      const win = window as WindowWithBarcodeDetector;
-      const hasNativeDetector = typeof win.BarcodeDetector === 'function';
-
-      if (hasNativeDetector && win.BarcodeDetector) {
-        try {
-          let stream: MediaStream;
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                facingMode: { ideal: 'environment' },
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-              },
-              audio: false,
-            });
-          } catch {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: true,
-              audio: false,
-            });
-          }
-
-          if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-
-          streamRef.current = stream;
-          video.srcObject = stream;
-          await video.play().catch(() => {});
-
-          const detector = new win.BarcodeDetector({
-            formats: BARCODE_FORMATS,
-          });
-
-          let lastCheck = 0;
-          const scanLoop = async (ts: number) => {
-            if (cancelled || scanLockedRef.current) return;
-            if (video.readyState >= 2 && video.videoWidth > 0) {
-              setCameraReady(true);
-              if (ts - lastCheck > 180) {
-                lastCheck = ts;
-                try {
-                  const codes = await detector.detect(video);
-                  const found = codes.find(
-                    (c) =>
-                      typeof c.rawValue === 'string' &&
-                      /^\d{6,14}$/.test(c.rawValue.trim())
-                  );
-                  if (found?.rawValue && !scanLockedRef.current) {
-                    scanLockedRef.current = true;
-                    void lookupBarcode(found.rawValue.trim());
-                    return;
-                  }
-                } catch {
-                  // Ignore single-frame detection errors
-                }
-              }
-            }
-            rafRef.current = requestAnimationFrame((nextTs) => {
-              void scanLoop(nextTs);
-            });
-          };
-
-          rafRef.current = requestAnimationFrame((ts) => {
-            void scanLoop(ts);
-          });
-          return;
-        } catch {
-          // Fall through to ZXing universal decoder below
-        }
-      }
-
-      // Universal fallback using @zxing/browser (Safari, iOS, Firefox, Desktop)
+      let stream: MediaStream;
       try {
-        const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] =
-          await Promise.all([
-            import('@zxing/browser'),
-            import('@zxing/library'),
-          ]);
-
-        if (cancelled || !videoRef.current) return;
-
-        const hints = new Map();
-        hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-          BarcodeFormat.EAN_13,
-          BarcodeFormat.EAN_8,
-          BarcodeFormat.UPC_A,
-          BarcodeFormat.UPC_E,
-          BarcodeFormat.CODE_128,
-          BarcodeFormat.CODE_39,
-          BarcodeFormat.ITF,
-        ]);
-        hints.set(DecodeHintType.TRY_HARDER, true);
-
-        const reader = new BrowserMultiFormatReader(hints, {
-          delayBetweenScanAttempts: 200,
-        });
-
-        const controls = await reader.decodeFromConstraints(
-          {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
             },
             audio: false,
-          },
-          videoRef.current,
-          (result) => {
-            if (cancelled || scanLockedRef.current || !result) return;
-            const raw = result.getText().replace(/[\s-]+/g, '').trim();
-            if (/^\d{6,14}$/.test(raw)) {
-              scanLockedRef.current = true;
-              void lookupBarcode(raw);
-            }
-          }
-        );
-
-        if (cancelled) {
-          controls.stop();
-          return;
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
         }
-
-        zxingControlsRef.current = controls;
-        setCameraReady(true);
       } catch {
         if (!cancelled) {
           stopBarcodeCamera();
           setCameraError(
-            'Camera permission was denied or no camera is available. You can upload a barcode photo or type the barcode numbers below.'
+            'Camera permission was denied or no camera is available. Upload a barcode photo or type the barcode digits below.'
           );
         }
+        return;
       }
+
+      if (cancelled) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      // Request continuous autofocus when supported by mobile cameras
+      try {
+        const track = stream.getVideoTracks()[0];
+        if (track && typeof track.applyConstraints === 'function') {
+          await track
+            .applyConstraints({
+              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Ignore unsupported focus constraints
+      }
+
+      streamRef.current = stream;
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+
+      const [nativeDetector, zxingReader] = await Promise.all([
+        createSupportedNativeDetector(),
+        createZxingReader().catch(() => null),
+      ]);
+
+      if (cancelled) return;
+
+      let tick = 0;
+      const runScanTick = async () => {
+        if (cancelled || scanLockedRef.current) return;
+        const v = videoRef.current;
+        if (!v) return;
+
+        if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+          if (!cameraReadyRef.current) {
+            cameraReadyRef.current = true;
+            setCameraReady(true);
+          }
+
+          let found: string | null = null;
+
+          // 1. Try native hardware BarcodeDetector when genuinely supported
+          if (nativeDetector) {
+            try {
+              const hits = await nativeDetector.detect(v);
+              for (const hit of hits) {
+                const valid = extractNumericBarcode(hit.rawValue);
+                if (valid) {
+                  found = valid;
+                  break;
+                }
+              }
+            } catch {
+              // Ignore transient frame errors
+            }
+          }
+
+          // 2. Universal ZXing canvas decode (alternates center crop and full frame)
+          if (!found && zxingReader) {
+            try {
+              const w = v.videoWidth;
+              const h = v.videoHeight;
+              const useCenterCrop = tick % 2 === 0;
+              const canvas = drawCroppedCanvas(v, w, h, {
+                crop: useCenterCrop
+                  ? {
+                      x: Math.round(w * 0.08),
+                      y: Math.round(h * 0.22),
+                      w: Math.round(w * 0.84),
+                      h: Math.round(h * 0.56),
+                    }
+                  : undefined,
+                maxDim: 900,
+              });
+              const res = zxingReader.decodeFromCanvas(canvas);
+              found = extractNumericBarcode(res?.getText());
+            } catch {
+              // Expected NotFoundException when no barcode is in frame yet
+            }
+          }
+
+          tick += 1;
+
+          if (found && !cancelled && !scanLockedRef.current) {
+            scanLockedRef.current = true;
+            void lookupBarcodeRef.current(found);
+            return;
+          }
+        }
+
+        if (!cancelled && !scanLockedRef.current) {
+          timerRef.current = window.setTimeout(() => {
+            void runScanTick();
+          }, 220);
+        }
+      };
+
+      timerRef.current = window.setTimeout(() => {
+        void runScanTick();
+      }, 250);
     };
 
-    void startDecoder();
+    void startCameraAndScan();
 
     return () => {
       cancelled = true;
+      releaseCameraMedia();
     };
-  }, [cameraActive, lookupBarcode, stopBarcodeCamera]);
+  }, [cameraActive, releaseCameraMedia, stopBarcodeCamera]);
 
   const handleStartCamera = () => {
     setError(null);
@@ -357,6 +604,59 @@ export function BarcodeScannerPanel() {
     setCameraActive(true);
   };
 
+  // Manual shutter in live camera: tries multi-pass local decode, then AI vision fallback
+  const handleCaptureCameraFrame = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setError('Camera is still focusing. Wait a moment and try again.');
+      return;
+    }
+
+    scanLockedRef.current = true;
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    // Snapshot into an offscreen canvas BEFORE stopping the camera stream
+    const snapshot = drawCroppedCanvas(video, w, h, { maxDim: 1200 });
+    stopBarcodeCamera();
+
+    setError(null);
+    setStatusLabel('Decoding barcode from captured frame...');
+    setLoading(true);
+
+    try {
+      const nativeDetector = await createSupportedNativeDetector();
+      const decoded = await decodeCanvasMultiPass(
+        snapshot,
+        snapshot.width,
+        snapshot.height,
+        nativeDetector
+      );
+      if (decoded) {
+        await lookupBarcode(decoded);
+        return;
+      }
+
+      // Fallback: let Python backend Vision AI read the printed digits / package label
+      const { base64, mimeType } = canvasToCompressedJpegBase64(
+        snapshot,
+        snapshot.width,
+        snapshot.height
+      );
+      if (base64.length < 64) {
+        throw new Error('Captured image was empty. Please try again.');
+      }
+      await lookupBarcodeFromImagePayload(base64, mimeType);
+    } catch (err) {
+      setLoading(false);
+      scanLockedRef.current = false;
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read that barcode. Hold it flatter and try again, or enter the digits below.'
+      );
+    }
+  };
+
   const handleBarcodeImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -367,68 +667,48 @@ export function BarcodeScannerPanel() {
     setCameraError(null);
     stopBarcodeCamera();
 
+    setStatusLabel('Decoding barcode from photo...');
+    setLoading(true);
+
     const objectUrl = URL.createObjectURL(file);
     try {
-      let decoded: string | null = null;
-      const win = window as WindowWithBarcodeDetector;
-
-      if (typeof win.BarcodeDetector === 'function') {
-        try {
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error('Could not decode image.'));
-            el.src = objectUrl;
-          });
-          const detector = new win.BarcodeDetector({ formats: BARCODE_FORMATS });
-          const results = await detector.detect(img);
-          const match = results.find(
-            (r) =>
-              typeof r.rawValue === 'string' &&
-              /^\d{6,14}$/.test(r.rawValue.trim())
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () =>
+          reject(
+            new Error(
+              'This image format could not be decoded. Please upload a JPEG, PNG, or WebP photo.'
+            )
           );
-          if (match?.rawValue) decoded = match.rawValue.trim();
-        } catch {
-          // Fall through to ZXing
-        }
+        el.src = objectUrl;
+      });
+
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h) {
+        throw new Error('Selected photo appears empty or corrupted.');
       }
 
-      if (!decoded) {
-        const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] =
-          await Promise.all([
-            import('@zxing/browser'),
-            import('@zxing/library'),
-          ]);
-        const hints = new Map();
-        hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-          BarcodeFormat.EAN_13,
-          BarcodeFormat.EAN_8,
-          BarcodeFormat.UPC_A,
-          BarcodeFormat.UPC_E,
-          BarcodeFormat.CODE_128,
-          BarcodeFormat.CODE_39,
-          BarcodeFormat.ITF,
-        ]);
-        hints.set(DecodeHintType.TRY_HARDER, true);
-        const reader = new BrowserMultiFormatReader(hints);
-        const result = await reader.decodeFromImageUrl(objectUrl);
-        const text = result.getText().replace(/[\s-]+/g, '').trim();
-        if (/^\d{6,14}$/.test(text)) {
-          decoded = text;
-        }
-      }
-
-      if (!decoded) {
-        setError(
-          'Could not read a barcode in that photo. Make sure the lines are sharp and well-lit, or type the barcode digits below.'
-        );
+      const nativeDetector = await createSupportedNativeDetector();
+      const decoded = await decodeCanvasMultiPass(img, w, h, nativeDetector);
+      if (decoded) {
+        await lookupBarcode(decoded);
         return;
       }
 
-      await lookupBarcode(decoded);
-    } catch {
+      // Automatic fallback: send compressed image to Python backend Vision AI to read printed digits/label
+      const { base64, mimeType } = canvasToCompressedJpegBase64(img, w, h);
+      if (base64.length < 64) {
+        throw new Error('Could not encode photo. Please try another image.');
+      }
+      await lookupBarcodeFromImagePayload(base64, mimeType);
+    } catch (err) {
+      setLoading(false);
       setError(
-        'No barcode could be detected in that image. Try holding the barcode flatter and brighter, or type the digits directly.'
+        err instanceof Error
+          ? err.message
+          : 'No barcode could be detected in that image. Try holding the barcode flatter and brighter, or type the digits directly.'
       );
     } finally {
       URL.revokeObjectURL(objectUrl);
@@ -467,7 +747,7 @@ export function BarcodeScannerPanel() {
         confidenceScore: 95,
         uncertaintyLevel: 'Low',
         uncertaintyNote:
-          'Nutrition facts and ingredient disclosures were fetched directly from packaged product barcode records (Open Food Facts). Always verify the physical label for recent recipe changes.',
+          'Nutrition facts and ingredient disclosures were fetched directly from packaged product barcode records. Always verify the physical label for recent recipe changes.',
         canDetermine: [
           'Official packaged nutrition facts per 100g / serving',
           'Disclosed ingredients, allergens, additives, Nutri-Score, and NOVA group',
@@ -521,11 +801,13 @@ export function BarcodeScannerPanel() {
               <div className="flex flex-col items-center justify-center p-6 text-center space-y-2.5">
                 <Loader2 className="w-7 h-7 animate-spin text-light-primary dark:text-dark-primary" />
                 <p className="font-headline font-semibold text-base">
-                  Fetching product nutrition &amp; ingredients...
+                  {statusLabel}
                 </p>
-                <p className="text-xs font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Barcode {manualCode}
-                </p>
+                {manualCode ? (
+                  <p className="text-xs font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Barcode {manualCode}
+                  </p>
+                ) : null}
               </div>
             ) : cameraActive ? (
               <>
@@ -541,7 +823,7 @@ export function BarcodeScannerPanel() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 text-white gap-2">
                     <Loader2 className="w-6 h-6 animate-spin" />
                     <span className="text-xs font-medium">
-                      Starting barcode scanner...
+                      Starting barcode camera...
                     </span>
                   </div>
                 ) : (
@@ -549,8 +831,8 @@ export function BarcodeScannerPanel() {
                     <div className="w-full max-w-xs h-32 border-2 border-white/85 rounded-2xl relative flex items-center justify-center">
                       <div className="w-[88%] h-0.5 bg-red-500/90 shadow-sm" />
                     </div>
-                    <p className="mt-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-medium">
-                      Align the barcode lines inside the box
+                    <p className="mt-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-medium text-center">
+                      Scanning live — align barcode or tap Capture &amp; Read
                     </p>
                   </div>
                 )}
@@ -564,9 +846,10 @@ export function BarcodeScannerPanel() {
                   Scan Any Packaged Food Barcode
                 </h2>
                 <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                  Point your camera at any EAN or UPC barcode to get full
-                  nutrition facts, ingredients, allergens, Nutri-Score, NOVA
-                  processing level, and medical suitability.
+                  Point your camera at any EAN or UPC barcode, snap/upload a
+                  barcode photo, or enter the digits to view nutrition facts,
+                  ingredients, allergens, Nutri-Score, NOVA level, and medical
+                  suitability.
                 </p>
               </div>
             )}
@@ -584,13 +867,24 @@ export function BarcodeScannerPanel() {
           <div className="p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-center gap-3">
               {cameraActive ? (
-                <button
-                  type="button"
-                  onClick={stopBarcodeCamera}
-                  className="min-h-[48px] px-5 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
-                >
-                  Stop Barcode Camera
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleCaptureCameraFrame()}
+                    disabled={!cameraReady || loading}
+                    className="min-h-[48px] px-5 py-3 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-sm inline-flex items-center gap-2 hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <ScanLine className="w-4 h-4" />
+                    <span>Capture &amp; Read Barcode</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopBarcodeCamera}
+                    className="min-h-[48px] px-5 py-3 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant text-sm font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                  >
+                    Stop Camera
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -698,7 +992,13 @@ export function BarcodeScannerPanel() {
                     {product.productName}
                   </h2>
                   <p className="text-xs sm:text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-                    {[product.brand, product.quantity, product.servingSize ? `Serving: ${product.servingSize}` : '']
+                    {[
+                      product.brand,
+                      product.quantity,
+                      product.servingSize
+                        ? `Serving: ${product.servingSize}`
+                        : '',
+                    ]
                       .filter(Boolean)
                       .join(' · ') || 'Packaged food product'}
                   </p>
@@ -958,7 +1258,7 @@ export function BarcodeScannerPanel() {
                 </div>
               ) : null}
 
-              {(product.packaging || product.countries || product.stores) ? (
+              {product.packaging || product.countries || product.stores ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   {product.packaging ? (
                     <p>

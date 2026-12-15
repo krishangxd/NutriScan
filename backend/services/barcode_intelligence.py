@@ -1,10 +1,15 @@
 """
 Packaged Food Barcode Lookup & Nutrition Intelligence — strictly in Python.
 
-Fetches real packaged product data from Open Food Facts (world.openfoodfacts.org)
-using validated numeric GTIN/EAN/UPC barcodes, normalizes nutrition facts,
-ingredients, allergens, Nutri-Score, NOVA processing group, and enriches with
-fast Groq medical-condition suitability notes when configured.
+Supports:
+1. Direct GTIN/EAN/UPC barcode lookup against Open Food Facts v2 (including
+   12-digit UPC-A <-> 13-digit EAN-13 zero-prefix normalization) with
+   UPCitemdb fallback for regional products not yet in Open Food Facts.
+2. Vision-assisted barcode & packaged label extraction when a camera snapshot
+   or uploaded photo has glare, curved packaging, or blur that prevents local
+   1D bar-line decoding.
+3. Fast Groq medical-condition suitability & storage enrichment (with
+   deterministic label-based fallback if the AI key is unavailable).
 """
 
 from __future__ import annotations
@@ -13,11 +18,13 @@ import json
 import re
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 from backend.gemini_client import (
     NUTRISCAN_AI_MODEL,
+    NUTRISCAN_VISION_MODEL,
     GeminiServiceError,
     generate_json_with_retry,
     is_ai_key_configured,
@@ -70,6 +77,7 @@ NOVA_LABELS: dict[int, str] = {
 }
 
 _SSL_CONTEXT = ssl.create_default_context()
+_USER_AGENT = "NutriScan/1.0 (https://nutriscan.brainsmiths.in; krishangxd@gmail.com)"
 
 
 class BarcodeNotFoundError(Exception):
@@ -77,10 +85,21 @@ class BarcodeNotFoundError(Exception):
 
 
 def clean_barcode(raw: Any) -> str:
-    digits = re.sub(r"[\s\-]+", "", str(raw or "").strip())
+    digits = re.sub(r"[\s\-().]+", "", str(raw or "").strip())
     if not BARCODE_RE.match(digits):
         raise ValueError("Please provide a valid 6 to 14 digit product barcode (EAN/UPC).")
     return digits
+
+
+def _barcode_variants(barcode: str) -> list[str]:
+    variants = [barcode]
+    if len(barcode) == 12:
+        variants.append(f"0{barcode}")
+    elif len(barcode) == 13 and barcode.startswith("0"):
+        variants.append(barcode[1:])
+    elif len(barcode) == 14 and barcode.startswith("0"):
+        variants.append(barcode[1:])
+    return variants
 
 
 def _safe_float(val: Any) -> float | None:
@@ -128,7 +147,29 @@ def _has_word(text: str, words: tuple[str, ...]) -> bool:
 
 def _infer_category(categories_tags: list[str], categories_str: str, product_name: str) -> tuple[str, str]:
     joined = re.sub(r"[-_:/]+", " ", " ".join([*categories_tags, categories_str, product_name]).lower())
-    if _has_word(joined, ("spread", "jam", "chocolate", "snack", "chip", "cereal", "pasta", "rice", "sauce", "oil", "candy", "cracker", "spice", "flour", "sugar", "nut", "confectionery")):
+    if _has_word(
+        joined,
+        (
+            "spread",
+            "jam",
+            "chocolate",
+            "snack",
+            "chip",
+            "cereal",
+            "pasta",
+            "rice",
+            "sauce",
+            "oil",
+            "candy",
+            "cracker",
+            "spice",
+            "flour",
+            "sugar",
+            "nut",
+            "confectionery",
+            "noodle",
+        ),
+    ):
         return "pantry", "Pantry"
     if _has_word(joined, ("beverage", "drink", "juice", "soda", "water", "tea", "coffee", "cola", "energy drink", "smoothie")):
         return "beverage", "Fridge"
@@ -140,7 +181,7 @@ def _infer_category(categories_tags: list[str], categories_str: str, product_nam
         return "protein", "Fridge"
     if _has_word(joined, ("fruit", "vegetable", "salad", "produce", "berry", "apple", "banana", "spinach")):
         return "produce", "Crisper Drawer"
-    if _has_word(joined, ("meal", "pizza", "sandwich", "soup", "ready meal", "frozen meal", "noodle")):
+    if _has_word(joined, ("meal", "pizza", "sandwich", "soup", "ready meal", "frozen meal")):
         return "prepared", "Fridge"
     return "pantry", "Pantry"
 
@@ -152,39 +193,87 @@ def _safe_https_url(raw: Any) -> str | None:
     return None
 
 
-def _fetch_open_food_facts(barcode: str) -> dict[str, Any]:
-    url = (
-        f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-        f"?fields={OPEN_FOOD_FACTS_FIELDS}"
-    )
+def _http_get_json(url: str, timeout: float = 10.0) -> tuple[int, dict[str, Any] | None]:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "NutriScan/1.0 (https://nutriscan.brainsmiths.in; krishangxd@gmail.com)",
+            "User-Agent": _USER_AGENT,
             "Accept": "application/json",
         },
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=12.0, context=_SSL_CONTEXT) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
             raw_bytes = resp.read()
-            data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            parsed = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            return resp.status, parsed if isinstance(parsed, dict) else None
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise BarcodeNotFoundError(
-                f"No packaged product was found for barcode {barcode}. Check the digits or scan the food photo instead."
-            )
-        raise RuntimeError(f"Open Food Facts lookup failed (HTTP {exc.code}). Please try again.")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise RuntimeError(
-            "Could not reach the packaged food barcode database right now. Please try again in a moment."
-        )
+        return exc.code, None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return 0, None
 
-    if not isinstance(data, dict) or data.get("status") != 1 or not isinstance(data.get("product"), dict):
-        raise BarcodeNotFoundError(
-            f"Barcode {barcode} is not yet listed in Open Food Facts. You can still scan the product with Photo Scan."
+
+def _fetch_open_food_facts(barcode: str) -> tuple[dict[str, Any] | None, bool]:
+    """
+    Returns (product_dict_or_none, network_reachable).
+    Tries exact barcode plus 12<->13-digit leading-zero variants.
+    """
+    reachable = False
+    for variant in _barcode_variants(barcode):
+        url = (
+            f"https://world.openfoodfacts.org/api/v2/product/{variant}.json"
+            f"?fields={OPEN_FOOD_FACTS_FIELDS}"
         )
-    return data["product"]
+        status, data = _http_get_json(url, timeout=10.0)
+        if status > 0:
+            reachable = True
+        if status == 200 and isinstance(data, dict) and data.get("status") == 1:
+            product = data.get("product")
+            if isinstance(product, dict):
+                return product, True
+    return None, reachable
+
+
+def _search_open_food_facts_by_name(query: str) -> dict[str, Any] | None:
+    cleaned = re.sub(r"\s+", " ", query).strip()[:100]
+    if len(cleaned) < 3:
+        return None
+    params = urllib.parse.urlencode(
+        {
+            "search_terms": cleaned,
+            "search_simple": "1",
+            "action": "process",
+            "json": "1",
+            "page_size": "3",
+            "fields": OPEN_FOOD_FACTS_FIELDS,
+        }
+    )
+    url = f"https://world.openfoodfacts.org/cgi/search.pl?{params}"
+    status, data = _http_get_json(url, timeout=9.0)
+    if status != 200 or not isinstance(data, dict):
+        return None
+    products = data.get("products")
+    if not isinstance(products, list):
+        return None
+    for prod in products:
+        if isinstance(prod, dict) and (prod.get("product_name_en") or prod.get("product_name")):
+            return prod
+    return None
+
+
+def _fetch_upcitemdb(barcode: str) -> dict[str, Any] | None:
+    """
+    Public fallback lookup for packaged products not yet indexed in Open Food Facts.
+    Fixed HTTPS host only (SSRF-safe).
+    """
+    for variant in _barcode_variants(barcode):
+        url = f"https://api.upcitemdb.com/prod/trial/lookup?upc={urllib.parse.quote(variant, safe='')}"
+        status, data = _http_get_json(url, timeout=7.0)
+        if status == 200 and isinstance(data, dict):
+            items = data.get("items")
+            if isinstance(items, list) and items and isinstance(items[0], dict):
+                return items[0]
+    return None
 
 
 def _extract_nutrients(nutriments: dict[str, Any], suffix: str) -> dict[str, Any]:
@@ -192,7 +281,6 @@ def _extract_nutrients(nutriments: dict[str, Any], suffix: str) -> dict[str, Any
     if kcal is None:
         kj = _safe_float(nutriments.get(f"energy-kj{suffix}") or nutriments.get(f"energy{suffix}"))
         if kj is not None:
-            # Convert kJ to kcal when energy-kcal is missing
             kcal = round(kj / 4.184, 1) if kj > 30 else round(kj, 1)
 
     sodium_g = _safe_float(nutriments.get(f"sodium{suffix}"))
@@ -226,26 +314,26 @@ def _fallback_medical_guidance(
     carbs = float(nutrients.get("carbsGrams") or 0)
 
     guidance: list[dict[str, str]] = []
-    for cond in conditions:
+    for cond in conditions[:8]:
         low = cond.lower()
-        if "diabet" in low or "insulin" in low or "pcos" in low:
+        if "diabet" in low or "pcos" in low:
             if sugar >= 15 or carbs >= 45:
-                verdict = "Generally avoid" if sugar >= 22 else "Eat with caution"
+                verdict = "Generally avoid" if sugar >= 25 else "Eat with caution"
                 reason = f"Contains ~{sugar}g sugar and ~{carbs}g carbs per 100g; monitor portion size and blood glucose impact."
             else:
                 verdict = "Generally compatible"
                 reason = f"Relatively modest sugar (~{sugar}g/100g); check serving size and ingredient list."
-        elif "hypertension" in low or "blood pressure" in low or "high bp" in low:
+        elif "hypertension" in low or "blood pressure" in low:
             if sodium >= 600:
                 verdict = "Generally avoid"
                 reason = f"High sodium (~{int(sodium)}mg per 100g) can elevate blood pressure."
-            elif sodium >= 250:
+            elif sodium >= 300:
                 verdict = "Eat with caution"
                 reason = f"Moderate sodium (~{int(sodium)}mg per 100g); keep portions measured."
             else:
                 verdict = "Generally compatible"
                 reason = f"Low sodium (~{int(sodium)}mg per 100g) per packaged label."
-        elif "cholesterol" in low or "heart" in low:
+        elif "cholesterol" in low or "heart" in low or "fatty liver" in low:
             if sat_fat >= 5:
                 verdict = "Eat with caution"
                 reason = f"Contains ~{sat_fat}g saturated fat per 100g; limit frequent intake."
@@ -265,7 +353,7 @@ def _fallback_medical_guidance(
         guidance.append({"condition": cond[:60], "verdict": verdict, "reason": reason[:180]})
 
     storage = "Store in a cool, dry place (or refrigerate after opening as directed on the package) and check the printed best-before date."
-    summary = "Packaged nutrition facts and ingredient disclosures retrieved from Open Food Facts."
+    summary = "Packaged nutrition facts and ingredient disclosures retrieved from packaged product records."
     return guidance, storage, summary
 
 
@@ -306,19 +394,19 @@ def _enrich_with_groq(
     }
 
     prompt = (
-        f'Evaluate this real packaged food product based strictly on its label facts.\n'
-        f'Product: {product_name} ({brand or "Generic brand"}, category: {category})\n'
-        f'Per 100g: {nutrients["calories"]} kcal, Protein {nutrients["proteinGrams"]}g, '
-        f'Carbs {nutrients["carbsGrams"]}g (Sugar {nutrients["sugarGrams"]}g), '
-        f'Fat {nutrients["fatGrams"]}g (Saturated {nutrients["saturatedFatGrams"]}g), '
-        f'Fiber {nutrients["fiberGrams"]}g, Sodium {nutrients["sodiumMg"]}mg\n'
-        f'Nutri-Score: {nutri_score or "Not rated"}, NOVA group: {nova_group or "Not rated"}\n'
-        f'Allergens: {", ".join(allergens) if allergens else "None listed"}\n'
-        f'Ingredients: {(ingredients_text or "Not listed")[:600]}\n'
-        f'Medical conditions to evaluate: {", ".join(conditions)}\n\n'
-        'Rules:\n'
-        '1. Write a concise 1-2 sentence factual healthSummary highlighting key nutritional strengths/watch-outs (sugar, sodium, processing, fiber, protein).\n'
-        '2. Provide a practical 1-sentence storageRecommendation.\n'
+        f"Evaluate this real packaged food product based strictly on its label facts.\n"
+        f"Product: {product_name} ({brand or 'Generic brand'}, category: {category})\n"
+        f"Per 100g: {nutrients['calories']} kcal, Protein {nutrients['proteinGrams']}g, "
+        f"Carbs {nutrients['carbsGrams']}g (Sugar {nutrients['sugarGrams']}g), "
+        f"Fat {nutrients['fatGrams']}g (Saturated {nutrients['saturatedFatGrams']}g), "
+        f"Fiber {nutrients['fiberGrams']}g, Sodium {nutrients['sodiumMg']}mg\n"
+        f"Nutri-Score: {nutri_score or 'Not rated'}, NOVA group: {nova_group or 'Not rated'}\n"
+        f"Allergens: {', '.join(allergens) if allergens else 'None listed'}\n"
+        f"Ingredients: {(ingredients_text or 'Not listed')[:600]}\n"
+        f"Medical conditions to evaluate: {', '.join(conditions)}\n\n"
+        "Rules:\n"
+        "1. Write a concise 1-2 sentence factual healthSummary highlighting key nutritional strengths/watch-outs (sugar, sodium, processing, fiber, protein).\n"
+        "2. Provide a practical 1-sentence storageRecommendation.\n"
         '3. For EACH listed medical condition, set verdict EXACTLY to "Generally compatible", "Eat with caution", or "Generally avoid" with a factual 1-sentence reason grounded in the label values above. Never diagnose.'
     )
 
@@ -364,14 +452,13 @@ def _enrich_with_groq(
         return _fallback_medical_guidance(product_name, nutrients, conditions)
 
 
-def lookup_barcode_product(
+def _normalize_open_food_facts_product(
     *,
-    barcode: str,
-    medical_conditions: list[str] | None = None,
+    cleaned_code: str,
+    product: dict[str, Any],
+    medical_conditions: list[str] | None,
+    source_label: str = "Open Food Facts",
 ) -> dict[str, Any]:
-    cleaned_code = clean_barcode(barcode)
-    product = _fetch_open_food_facts(cleaned_code)
-
     product_name = (
         str(
             product.get("product_name_en")
@@ -474,7 +561,7 @@ def lookup_barcode_product(
         key_nutrients.append(f"Allergens: {', '.join(allergens[:5])}")
 
     return {
-        "barcode": cleaned_code,
+        "barcode": str(product.get("code") or cleaned_code),
         "productName": product_name,
         "brand": brand,
         "quantity": quantity,
@@ -501,7 +588,218 @@ def lookup_barcode_product(
         "storageRecommendation": storage_rec,
         "caloriesNote": f"{per_100g['calories']} kcal per 100g"
         + (f" ({per_serving['calories']} kcal per {serving_size})" if per_serving and serving_size else ""),
-        "keyNutrients": key_nutrients[:14],
+        "keyNutrients": key_nutrients,
         "medicalGuidance": medical_guidance,
-        "source": "Open Food Facts",
+        "source": source_label,
     }
+
+
+def _normalize_upcitemdb_product(
+    *,
+    cleaned_code: str,
+    item: dict[str, Any],
+    medical_conditions: list[str] | None,
+) -> dict[str, Any]:
+    title = str(item.get("title") or "").strip()[:140] or f"Packaged Product ({cleaned_code})"
+    brand = str(item.get("brand") or "").strip()[:120]
+    size = str(item.get("size") or item.get("weight") or "").strip()[:60]
+    desc = str(item.get("description") or "").strip()[:1200]
+    cat_str = str(item.get("category") or "")
+
+    # Try enriching with Open Food Facts search by product name + brand
+    off_match = _search_open_food_facts_by_name(f"{brand} {title}".strip())
+    if off_match is not None:
+        normalized = _normalize_open_food_facts_product(
+            cleaned_code=cleaned_code,
+            product=off_match,
+            medical_conditions=medical_conditions,
+            source_label="UPCitemdb + Open Food Facts",
+        )
+        normalized["barcode"] = cleaned_code
+        return normalized
+
+    category, suggested_storage = _infer_category([], cat_str, title)
+    category = normalize_category(category)
+    images = item.get("images") if isinstance(item.get("images"), list) else []
+    image_url = next((_safe_https_url(img) for img in images if _safe_https_url(img)), None)
+    empty_nutrients = {
+        "calories": 0,
+        "proteinGrams": 0.0,
+        "carbsGrams": 0.0,
+        "sugarGrams": 0.0,
+        "fatGrams": 0.0,
+        "saturatedFatGrams": 0.0,
+        "fiberGrams": 0.0,
+        "sodiumMg": 0,
+        "saltGrams": 0.0,
+    }
+    conditions = (
+        [str(c).strip()[:60] for c in medical_conditions if str(c).strip()][:8]
+        if medical_conditions
+        else DEFAULT_MEDICAL_CONDITIONS
+    )
+    medical_guidance, storage_rec, health_summary = _enrich_with_groq(
+        product_name=title,
+        brand=brand,
+        category=category,
+        nutrients=empty_nutrients,
+        ingredients_text=desc,
+        allergens=[],
+        nutri_score=None,
+        nova_group=None,
+        conditions=conditions,
+    )
+    return {
+        "barcode": cleaned_code,
+        "productName": title,
+        "brand": brand,
+        "quantity": size,
+        "servingSize": "",
+        "category": category,
+        "suggestedStorageLocation": suggested_storage,
+        "imageUrl": image_url,
+        "nutriScore": None,
+        "novaGroup": None,
+        "novaLabel": None,
+        "ecoScore": None,
+        "nutrientsPer100g": empty_nutrients,
+        "nutrientsPerServing": None,
+        "nutrientLevels": {"fat": None, "saturatedFat": None, "sugars": None, "salt": None},
+        "ingredientsText": desc or "Detailed nutrition facts were not listed for this barcode; verify the printed package label.",
+        "allergens": [],
+        "traces": [],
+        "additives": [],
+        "labels": [],
+        "packaging": "",
+        "countries": "",
+        "stores": "",
+        "healthSummary": health_summary,
+        "storageRecommendation": storage_rec,
+        "caloriesNote": "Check printed nutrition label on package",
+        "keyNutrients": ["Product identified via barcode catalog (nutrition table not yet uploaded to Open Food Facts)"],
+        "medicalGuidance": medical_guidance,
+        "source": "UPCitemdb",
+    }
+
+
+def lookup_barcode_product(
+    *,
+    barcode: str,
+    medical_conditions: list[str] | None = None,
+) -> dict[str, Any]:
+    cleaned_code = clean_barcode(barcode)
+    off_product, off_reachable = _fetch_open_food_facts(cleaned_code)
+    if off_product is not None:
+        return _normalize_open_food_facts_product(
+            cleaned_code=cleaned_code,
+            product=off_product,
+            medical_conditions=medical_conditions,
+            source_label="Open Food Facts",
+        )
+
+    upc_item = _fetch_upcitemdb(cleaned_code)
+    if upc_item is not None:
+        return _normalize_upcitemdb_product(
+            cleaned_code=cleaned_code,
+            item=upc_item,
+            medical_conditions=medical_conditions,
+        )
+
+    if not off_reachable:
+        raise RuntimeError(
+            "Could not reach the packaged food barcode database right now. Please try again in a moment."
+        )
+
+    raise BarcodeNotFoundError(
+        f"No packaged product was found for barcode {cleaned_code}. Double-check the digits or use Food Photo Scan."
+    )
+
+
+def lookup_barcode_from_image(
+    *,
+    image_base64: str,
+    mime_type: str,
+    medical_conditions: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Vision-assisted barcode reader for photos / camera snapshots where glare,
+    curved wrappers, or blur prevent client-side 1D bar decoding.
+    Reads printed barcode digits (and visible product name/brand) via Groq Vision,
+    then fetches real product data from Open Food Facts / UPCitemdb.
+    """
+    if not is_ai_key_configured():
+        raise BarcodeNotFoundError(
+            "Could not decode the barcode bars from that photo. Hold the barcode closer and flatter, or type the barcode digits below."
+        )
+
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "barcodeDigits": {"type": "STRING"},
+            "productName": {"type": "STRING"},
+            "brand": {"type": "STRING"},
+        },
+        "required": ["barcodeDigits", "productName", "brand"],
+    }
+
+    prompt = (
+        "Inspect this packaged food or barcode image carefully.\n"
+        "1. If a barcode (EAN-13, EAN-8, UPC-A, UPC-E, GTIN) and its printed digits are visible, "
+        "return ONLY the exact numeric digits in barcodeDigits (no spaces or dashes, empty string if not legible).\n"
+        "2. If a packaged product name or brand is visible on the packaging, return productName and brand "
+        "(empty strings if not visible).\n"
+        "Never invent or guess digits you cannot clearly read."
+    )
+
+    parsed = generate_json_with_retry(
+        parts=[
+            {"text": prompt},
+            {"inlineData": {"mimeType": mime_type, "data": image_base64}},
+        ],
+        response_schema=schema,
+        model=NUTRISCAN_VISION_MODEL,
+        thinking_level="LOW",
+        max_completion_tokens=220,
+    )
+
+    if not isinstance(parsed, dict):
+        raise BarcodeNotFoundError(
+            "Could not read a barcode or product label from that image. Please take a closer, clearer photo or enter the barcode numbers manually."
+        )
+
+    raw_digits = re.sub(r"[^\d]+", "", str(parsed.get("barcodeDigits") or ""))
+    product_name = str(parsed.get("productName") or "").strip()[:120]
+    brand = str(parsed.get("brand") or "").strip()[:80]
+
+    # 1. Try exact extracted barcode digits first
+    if BARCODE_RE.match(raw_digits):
+        try:
+            return lookup_barcode_product(
+                barcode=raw_digits,
+                medical_conditions=medical_conditions,
+            )
+        except BarcodeNotFoundError:
+            # Fall through to Open Food Facts name search if the regional barcode wasn't indexed
+            pass
+
+    # 2. Fallback: search Open Food Facts by visible brand + product name
+    query = f"{brand} {product_name}".strip()
+    if len(query) >= 3:
+        off_match = _search_open_food_facts_by_name(query)
+        if off_match is not None:
+            matched_code = raw_digits if BARCODE_RE.match(raw_digits) else str(off_match.get("code") or "00000000")
+            return _normalize_open_food_facts_product(
+                cleaned_code=matched_code,
+                product=off_match,
+                medical_conditions=medical_conditions,
+                source_label="Open Food Facts (Vision Match)",
+            )
+
+    if BARCODE_RE.match(raw_digits):
+        raise BarcodeNotFoundError(
+            f"Read barcode {raw_digits}, but it is not yet listed in Open Food Facts. You can scan the product with Food Photo Scan instead."
+        )
+
+    raise BarcodeNotFoundError(
+        "Could not clearly read a barcode number from that photo. Hold the barcode closer with good lighting, or type the digits directly below."
+    )

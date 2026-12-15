@@ -115,26 +115,15 @@ export default function PrivacyPolicyPage() {
             </Link>
             .
           </li>
-          <li>
-            Manage browser storage and opt out of optional UTM referral tracking anytime via our{' '}
-            <Link href="/legal/cookies" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
-              Cookie Policy
-            </Link>
-            .
-          </li>
         </ul>
       </section>
 
       <section className="space-y-2">
         <h2 className="font-headline text-lg font-bold">6. Third-Party Processors</h2>
         <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          We keep third-party infrastructure minimal and audited: Google Firebase (Authentication
-          and Firestore private database) and Google Gemini API (server-side food image and recipe
-          analysis). See our full{' '}
-          <Link href="/legal/compliance" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
-            Third-Party SDK Audit & Licensing page
-          </Link>{' '}
-          for exact details.
+          We keep third-party infrastructure minimal: Google Firebase (Authentication and Firestore
+          private database), Groq AI (server-side food and recipe analysis), and Open Food Facts
+          (packaged food barcode lookup).
         </p>
       </section>
     </LegalLayout>

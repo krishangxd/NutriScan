@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowUp,
   Check,
   ChefHat,
-  Cookie,
   Copy,
   HeartPulse,
   Home,
@@ -21,12 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useNutriScan } from './NutriScanProvider';
-import {
-  captureUtmParams,
-  getCookieConsent,
-  setCookieConsent,
-  SITE_CONTACT_EMAIL,
-} from '@/src/lib/utm';
+import { captureUtmParams, SITE_CONTACT_EMAIL } from '@/src/lib/utm';
 
 interface SiteUtilitiesProps {
   authenticated: boolean;
@@ -95,20 +89,6 @@ const SITE_PAGES = [
     icon: ShieldCheck,
   },
   {
-    href: '/legal/cookies',
-    title: 'Cookie & Storage Policy',
-    subtitle: 'Manage browser storage preferences and inspect keys',
-    keywords: 'cookies storage banner preferences utm',
-    icon: Cookie,
-  },
-  {
-    href: '/legal/compliance',
-    title: 'Business Details, SDK Audit & Licenses',
-    subtitle: 'Brainsmiths Digital details, SDK audit, and font/image licenses',
-    keywords: 'business details sdk audit licenses fonts images accessibility',
-    icon: ShieldCheck,
-  },
-  {
     href: '/data-deletion',
     title: 'Data Deletion Requests',
     subtitle: 'Permanently delete your account and all stored NutriScan data',
@@ -116,23 +96,6 @@ const SITE_PAGES = [
     icon: ShieldCheck,
   },
 ];
-
-function subscribeConsent(callback: () => void) {
-  window.addEventListener('storage', callback);
-  window.addEventListener('nutriscan-consent-change', callback);
-  return () => {
-    window.removeEventListener('storage', callback);
-    window.removeEventListener('nutriscan-consent-change', callback);
-  };
-}
-
-function getClientConsentSnapshot(): 'all' | 'essential' | 'unset' {
-  return getCookieConsent() ?? 'unset';
-}
-
-function getServerConsentSnapshot(): 'all' | 'essential' | 'unset' {
-  return 'all';
-}
 
 export function SiteUtilities({
   authenticated,
@@ -145,12 +108,6 @@ export function SiteUtilities({
   const pathname = usePathname() || '/';
   const router = useRouter();
   const { foodItems, recipes } = useNutriScan();
-
-  const consent = useSyncExternalStore(
-    subscribeConsent,
-    getClientConsentSnapshot,
-    getServerConsentSnapshot
-  );
 
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [internalContactOpen, setInternalContactOpen] = useState(false);
@@ -204,11 +161,6 @@ export function SiteUtilities({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [searchOpen, isContactOpen, onCloseSearch, onCloseContact]);
-
-  const handleConsent = (choice: 'all' | 'essential') => {
-    setCookieConsent(choice);
-    window.dispatchEvent(new Event('nutriscan-consent-change'));
-  };
 
   const handleCopyEmail = async () => {
     try {
@@ -459,47 +411,6 @@ export function SiteUtilities({
         </button>
       </div>
 
-      {/* Transparent, Equal-Weight Cookie Consent Banner (Zero Dark Patterns) */}
-      {consent === 'unset' ? (
-        <aside
-          aria-label="Cookie preferences"
-          className={`fixed left-4 right-4 sm:right-auto sm:max-w-md z-40 rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-4 shadow-lg no-print ${
-            authenticated ? 'bottom-20 md:bottom-5' : 'bottom-5'
-          }`}
-        >
-          <div className="flex items-start gap-2.5">
-            <Cookie className="w-4 h-4 mt-0.5 text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true" />
-            <div className="space-y-3 min-w-0">
-              <p className="text-xs leading-relaxed text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                NutriScan uses strictly essential storage for sign-in and theme settings, plus
-                optional first-party referral (UTM) storage. Zero ad trackers.{' '}
-                <Link
-                  href="/legal/cookies"
-                  className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
-                >
-                  Cookie Policy
-                </Link>
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleConsent('essential')}
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition cursor-pointer"
-                >
-                  Essential only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConsent('all')}
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition cursor-pointer"
-                >
-                  Accept all
-                </button>
-              </div>
-            </div>
-          </div>
-        </aside>
-      ) : null}
     </>
   );
 }
