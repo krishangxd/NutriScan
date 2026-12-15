@@ -269,6 +269,55 @@ export interface AnalyzeFoodResponse {
   modelVersion: string;
 }
 
+export interface BarcodeNutrients {
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  sugarGrams: number;
+  fatGrams: number;
+  saturatedFatGrams: number;
+  fiberGrams: number;
+  sodiumMg: number;
+  saltGrams: number;
+}
+
+export interface BarcodeProductInfo {
+  barcode: string;
+  productName: string;
+  brand: string;
+  quantity: string;
+  servingSize: string;
+  category: FoodCategory;
+  suggestedStorageLocation: string;
+  imageUrl: string | null;
+  nutriScore: 'A' | 'B' | 'C' | 'D' | 'E' | null;
+  novaGroup: 1 | 2 | 3 | 4 | null;
+  novaLabel: string | null;
+  ecoScore: 'A' | 'B' | 'C' | 'D' | 'E' | null;
+  nutrientsPer100g: BarcodeNutrients;
+  nutrientsPerServing: BarcodeNutrients | null;
+  nutrientLevels: {
+    fat: string | null;
+    saturatedFat: string | null;
+    sugars: string | null;
+    salt: string | null;
+  };
+  ingredientsText: string;
+  allergens: string[];
+  traces: string[];
+  additives: string[];
+  labels: string[];
+  packaging: string;
+  countries: string;
+  stores: string;
+  healthSummary: string;
+  storageRecommendation: string;
+  caloriesNote: string;
+  keyNutrients: string[];
+  medicalGuidance: MedicalConditionGuidance[];
+  source: string;
+}
+
 export interface SubstitutionOption {
   substitute: string;
   ratio: string;

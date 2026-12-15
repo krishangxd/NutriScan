@@ -25,7 +25,7 @@ export default function TermsOfServicePage() {
           <Link href="/legal/privacy" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
             Privacy Policy
           </Link>
-          . If you are under 16 years old, a parent or legal guardian must agree on your behalf.
+          . If you are 10 years old or younger, a parent or legal guardian must agree on your behalf.
         </p>
       </section>
 
@@ -57,12 +57,7 @@ export default function TermsOfServicePage() {
         <h2 className="font-headline text-lg font-bold">3. Transparent Pricing & No Hidden Fees</h2>
         <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
           NutriScan is currently <strong>free to use</strong> with no credit card required, no
-          hidden fees, and no surprise auto-renewing subscriptions. If optional paid features are
-          ever introduced, pricing will be stated upfront before purchase and covered by our{' '}
-          <Link href="/legal/refund" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
-            Refund Policy
-          </Link>
-          .
+          hidden fees, and no surprise auto-renewing subscriptions.
         </p>
       </section>
 
@@ -97,8 +92,8 @@ export default function TermsOfServicePage() {
             className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
           >
             {BUSINESS_DETAILS.supportEmail}
-          </a>{' '}
-          ({BUSINESS_DETAILS.supportHours}).
+          </a>
+          .
         </p>
       </section>
     </LegalLayout>

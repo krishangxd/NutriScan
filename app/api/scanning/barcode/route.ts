@@ -4,5 +4,5 @@ import { proxyToPythonBackend } from '@/src/server/python-bridge';
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
-  return proxyToPythonBackend(req, '/api/compliance/unsubscribe');
+  return proxyToPythonBackend(req, '/api/scanning/barcode');
 }

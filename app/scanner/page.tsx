@@ -13,6 +13,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeft,
+  Barcode,
   Camera,
   CheckCircle2,
   HeartPulse,
@@ -26,6 +27,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { BarcodeScannerPanel } from '@/components/BarcodeScannerPanel';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
 import { localPhotoStorage } from '@/src/lib/photo-storage';
@@ -111,6 +113,10 @@ function ScannerWorkflow() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rescanItemId = searchParams.get('rescanItemId');
+  const initialMode =
+    searchParams.get('mode') === 'barcode' && !rescanItemId
+      ? 'barcode'
+      : 'photo';
   const { foodItems, nutritionProfile, saveScanAssessment } = useNutriScan();
 
   const existingItem = useMemo(
@@ -125,6 +131,7 @@ function ScannerWorkflow() {
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [scanMode, setScanMode] = useState<'photo' | 'barcode'>(initialMode);
   const [step, setStep] = useState<'capture' | 'identify'>('capture');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -580,13 +587,15 @@ function ScannerWorkflow() {
                   : 'Food Scanner'}
               </p>
               <h1 className="font-headline text-2xl font-bold truncate">
-                {step === 'capture'
-                  ? 'Capture or Upload Food'
-                  : 'Confirm Details & Medical Checks'}
+                {scanMode === 'barcode'
+                  ? 'Packaged Barcode Scanner'
+                  : step === 'capture'
+                    ? 'Capture or Upload Food'
+                    : 'Confirm Details & Medical Checks'}
               </h1>
             </div>
           </div>
-          {step === 'identify' ? (
+          {scanMode === 'photo' && step === 'identify' ? (
             <button
               type="button"
               onClick={resetScanner}
@@ -598,6 +607,51 @@ function ScannerWorkflow() {
           ) : null}
         </div>
 
+        {/* Mode Switcher: Food Photo Scan vs Packaged Barcode Scan */}
+        {!existingItem ? (
+          <div
+            role="tablist"
+            aria-label="Scanner mode"
+            className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scanMode === 'photo'}
+              onClick={() => setScanMode('photo')}
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                scanMode === 'photo'
+                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-xs'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>Food Photo Scan</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scanMode === 'barcode'}
+              onClick={() => {
+                stopCamera();
+                setScanMode('barcode');
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                scanMode === 'barcode'
+                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface shadow-xs'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              <Barcode className="w-4 h-4 shrink-0" />
+              <span>Packaged Barcode</span>
+            </button>
+          </div>
+        ) : null}
+
+        {scanMode === 'barcode' ? (
+          <BarcodeScannerPanel />
+        ) : (
+          <>
         {/* Stepper */}
         <div className="grid grid-cols-2 gap-3 text-xs font-medium">
           <div
@@ -1161,6 +1215,8 @@ function ScannerWorkflow() {
               )}
             </button>
           </form>
+        )}
+          </>
         )}
 
         {/* Food Safety Boundary Notice */}

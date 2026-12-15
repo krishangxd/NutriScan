@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowLeft, Compass, Leaf, Mail, Phone } from 'lucide-react';
+import { ArrowLeft, Compass, Leaf, Mail } from 'lucide-react';
 
 export default function NotFound() {
   return (
@@ -58,18 +58,11 @@ export default function NotFound() {
 
         <div className="mt-7 pt-5 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 flex flex-wrap items-center gap-4 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
           <a
-            href="mailto:support@brainsmiths.in"
+            href="mailto:krishangxd@gmail.com"
             className="inline-flex items-center gap-1.5 hover:text-light-on-surface dark:hover:text-dark-on-surface underline-offset-4 hover:underline"
           >
             <Mail className="w-3.5 h-3.5" />
-            support@brainsmiths.in
-          </a>
-          <a
-            href="tel:+919876543210"
-            className="inline-flex items-center gap-1.5 hover:text-light-on-surface dark:hover:text-dark-on-surface underline-offset-4 hover:underline"
-          >
-            <Phone className="w-3.5 h-3.5" />
-            +91 98765 43210
+            krishangxd@gmail.com
           </a>
         </div>
       </main>

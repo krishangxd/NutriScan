@@ -14,7 +14,6 @@ import {
   Mail,
   Moon,
   Package,
-  Phone,
   ScanLine,
   ShieldAlert,
   ShieldCheck,
@@ -26,8 +25,6 @@ import { SiteUtilities } from './SiteUtilities';
 import {
   BUSINESS_DETAILS,
   SITE_CONTACT_EMAIL,
-  SITE_CONTACT_PHONE_DISPLAY,
-  SITE_CONTACT_PHONE_HREF,
   SITE_LAST_UPDATED,
 } from '@/src/lib/utm';
 
@@ -47,7 +44,6 @@ function isPublicComplianceRoute(pathname: string): boolean {
     pathname === '/api' ||
     pathname.startsWith('/legal/') ||
     pathname === '/legal' ||
-    pathname === '/unsubscribe' ||
     pathname === '/data-deletion'
   );
 }
@@ -95,7 +91,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   // Explicit Form Consent & Age / Guardian Consent for Kids' Data (unchecked by default — zero dark patterns)
   const [acceptedPolicies, setAcceptedPolicies] = useState(false);
-  const [ageStatus, setAgeStatus] = useState<'unset' | '16_plus' | 'guardian'>(
+  const [ageStatus, setAgeStatus] = useState<'unset' | 'over_10' | 'guardian'>(
     'unset'
   );
   const [guardianEmail, setGuardianEmail] = useState('');
@@ -176,7 +172,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         }
         if (ageStatus === 'unset') {
           setLocalAuthError(
-            'Please confirm your age (16+) or provide parent/guardian consent for a minor.'
+            'Please confirm that you are over 10 years old or provide parent/guardian consent.'
           );
           return;
         }
@@ -541,11 +537,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                           <input
                             type="radio"
                             name="signup-age-consent"
-                            checked={ageStatus === '16_plus'}
-                            onChange={() => setAgeStatus('16_plus')}
+                            checked={ageStatus === 'over_10'}
+                            onChange={() => setAgeStatus('over_10')}
                             className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
                           />
-                          <span>I confirm that I am 16 years of age or older.</span>
+                          <span>I confirm that I am over 10 years old.</span>
                         </label>
                         <label className="flex items-start gap-2 text-xs cursor-pointer">
                           <input
@@ -556,7 +552,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                             className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
                           />
                           <span>
-                            I am a parent or legal guardian providing consent for a minor under 16.
+                            I am a parent or legal guardian providing consent for a child aged 10 or under.
                           </span>
                         </label>
                         {ageStatus === 'guardian' ? (
@@ -695,17 +691,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               <Link href="/legal/cookies" className="hover:underline underline-offset-4">
                 Cookie Policy
               </Link>
-              <Link href="/legal/refund" className="hover:underline underline-offset-4">
-                Refund Policy
-              </Link>
               <Link href="/legal/compliance" className="hover:underline underline-offset-4">
                 Business &amp; SDK Audit
               </Link>
               <Link href="/data-deletion" className="hover:underline underline-offset-4">
                 Data Deletion
-              </Link>
-              <Link href="/unsubscribe" className="hover:underline underline-offset-4">
-                Unsubscribe
               </Link>
               <a href="/sitemap.xml" className="hover:underline underline-offset-4">
                 Sitemap
@@ -719,13 +709,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 >
                   <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{SITE_CONTACT_EMAIL}</span>
-                </a>
-                <a
-                  href={SITE_CONTACT_PHONE_HREF}
-                  className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
-                >
-                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
                 </a>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -798,7 +781,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       }
       if (!onboardingAgeConfirmed) {
         setOnboardingError(
-          'Please confirm you are 16+ (or have parent/guardian consent) and agree to the Privacy Policy and Terms.'
+          'Please confirm you are over 10 years old (or have parent/guardian consent) and agree to the Privacy Policy and Terms.'
         );
         return;
       }
@@ -932,7 +915,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
               />
               <span className="text-sm leading-relaxed">
-                I confirm I am <strong>16+ years old</strong> (or have parent/legal guardian
+                I confirm I am <strong>over 10 years old</strong> (or have parent/legal guardian
                 consent) and agree to the{' '}
                 <Link href="/legal/privacy" className="underline font-medium">
                   Privacy Policy

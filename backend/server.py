@@ -43,9 +43,13 @@ from backend.services.admin_auth import (  # noqa: E402
     AdminAuthManager,
     BackendMetrics,
 )
+from backend.services.barcode_intelligence import (  # noqa: E402
+    BarcodeNotFoundError,
+    clean_barcode,
+    lookup_barcode_product,
+)
 from backend.services.compliance import (  # noqa: E402
     process_data_deletion_request,
-    process_unsubscribe_request,
 )
 from backend.services.food_intelligence import (  # noqa: E402
     analyze_food_comprehensive,
@@ -226,12 +230,12 @@ _METRICS = BackendMetrics(recent_limit=30)
 ENDPOINT_CATALOG: list[dict[str, str]] = [
     {"method": "GET", "path": "/api/health", "auth": "Public", "purpose": "Python runtime & live concurrency health probe"},
     {"method": "POST", "path": "/api/scanning/identify", "auth": "App", "purpose": "Identify food item & category from photo"},
+    {"method": "POST", "path": "/api/scanning/barcode", "auth": "App", "purpose": "Lookup packaged food barcode (nutrition, ingredients, allergens, scores)"},
     {"method": "POST", "path": "/api/assessments/analyze", "auth": "App", "purpose": "Freshness, approximate nutrients & medical suitability"},
     {"method": "POST", "path": "/api/assessments/medical-check", "auth": "App", "purpose": "Check specific medical condition guidance for a food"},
     {"method": "POST", "path": "/api/recipes/recommend", "auth": "App", "purpose": "Personalized Smart Kitchen recipe recommendations"},
     {"method": "POST", "path": "/api/recipes/substitute", "auth": "App", "purpose": "Allergen- and condition-safe ingredient substitutions"},
     {"method": "POST", "path": "/api/compliance/data-deletion", "auth": "App", "purpose": "Issue hashed data-deletion receipt (data minimized)"},
-    {"method": "POST", "path": "/api/compliance/unsubscribe", "auth": "App", "purpose": "Record email/reminder unsubscribe preference"},
     {"method": "GET", "path": "/api/admin/overview", "auth": "X-API-Key", "purpose": "Operational metrics, latency, cache & rate-limit snapshot"},
     {"method": "POST", "path": "/api/admin/cache/clear", "auth": "X-API-Key", "purpose": "Flush in-memory TTL response cache"},
     {"method": "POST", "path": "/api/admin/rate-limits/reset", "auth": "X-API-Key", "purpose": "Clear active per-IP rate-limiter windows"},
@@ -520,6 +524,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
 
             if path == "/api/scanning/identify":
                 self._handle_identify(body)
+            elif path == "/api/scanning/barcode":
+                self._handle_barcode_lookup(body)
             elif path == "/api/assessments/analyze":
                 self._handle_analyze(body)
             elif path == "/api/assessments/medical-check":
@@ -531,12 +537,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             elif path == "/api/compliance/data-deletion":
                 receipt = process_data_deletion_request(body)
                 self._send_json(HTTPStatus.OK, {"receipt": receipt})
-            elif path == "/api/compliance/unsubscribe":
-                receipt = process_unsubscribe_request(body)
-                self._send_json(HTTPStatus.OK, {"receipt": receipt})
             else:
                 recorded_status = 404
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found."})
+        except BarcodeNotFoundError as err:
+            recorded_status = 404
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(err)})
         except ValueError as err:
             recorded_status = 400
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
@@ -584,6 +590,32 @@ class NutriScanHandler(BaseHTTPRequestHandler):
 
         result = _SINGLE_FLIGHT.do(cache_key, _compute_identify)
         self._send_json(HTTPStatus.OK, {"classification": result})
+
+    def _handle_barcode_lookup(self, body: dict[str, Any]) -> None:
+        barcode = clean_barcode(body.get("barcode"))
+        raw_conditions = body.get("medicalConditions")
+        conditions = (
+            [str(c).strip()[:60] for c in raw_conditions[:10] if str(c).strip()]
+            if isinstance(raw_conditions, list)
+            else None
+        )
+
+        cache_key = _hash_key("barcode", barcode, json.dumps(conditions or [], sort_keys=True))
+        cached = _RESPONSE_CACHE.get(cache_key)
+        if cached is not None:
+            self._send_json(HTTPStatus.OK, {"product": cached})
+            return
+
+        def _compute_barcode() -> dict[str, Any]:
+            hit = _RESPONSE_CACHE.get(cache_key)
+            if hit is not None:
+                return hit
+            res = lookup_barcode_product(barcode=barcode, medical_conditions=conditions)
+            _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
+            return res
+
+        product = _SINGLE_FLIGHT.do(cache_key, _compute_barcode)
+        self._send_json(HTTPStatus.OK, {"product": product})
 
     def _handle_analyze(self, body: dict[str, Any]) -> None:
         image_base64 = body.get("imageBase64")

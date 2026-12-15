@@ -72,12 +72,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.4,
     },
     {
-      url: `${BASE_URL}/legal/refund`,
-      lastModified: LAST_MODIFIED,
-      changeFrequency: 'monthly',
-      priority: 0.4,
-    },
-    {
       url: `${BASE_URL}/legal/compliance`,
       lastModified: LAST_MODIFIED,
       changeFrequency: 'monthly',
@@ -88,12 +82,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: LAST_MODIFIED,
       changeFrequency: 'monthly',
       priority: 0.4,
-    },
-    {
-      url: `${BASE_URL}/unsubscribe`,
-      lastModified: LAST_MODIFIED,
-      changeFrequency: 'monthly',
-      priority: 0.3,
     },
   ];
 }

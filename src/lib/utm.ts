@@ -1,11 +1,9 @@
 'use client';
 
 export const SITE_URL = 'https://nutriscan.brainsmiths.in';
-export const SITE_LAST_UPDATED = 'December 8, 2026';
-export const SITE_CONTACT_EMAIL = 'support@brainsmiths.in';
-export const SITE_PRIVACY_EMAIL = 'support@brainsmiths.in';
-export const SITE_CONTACT_PHONE_DISPLAY = '+91 98765 43210';
-export const SITE_CONTACT_PHONE_HREF = 'tel:+919876543210';
+export const SITE_LAST_UPDATED = 'December 14, 2026';
+export const SITE_CONTACT_EMAIL = 'krishangxd@gmail.com';
+export const SITE_PRIVACY_EMAIL = 'krishangxd@gmail.com';
 
 export const BUSINESS_DETAILS = {
   brandName: 'NutriScan',
@@ -14,12 +12,8 @@ export const BUSINESS_DETAILS = {
   websiteUrl: SITE_URL,
   supportEmail: SITE_CONTACT_EMAIL,
   privacyEmail: SITE_PRIVACY_EMAIL,
-  phoneDisplay: SITE_CONTACT_PHONE_DISPLAY,
-  phoneHref: SITE_CONTACT_PHONE_HREF,
-  supportHours: 'Monday to Friday, 9:00 AM – 6:00 PM IST',
   jurisdiction: 'India',
   pricingSummary: 'Free to use · Zero hidden fees · No automatic billing',
-  unsubscribeUrl: `${SITE_URL}/unsubscribe`,
   dataDeletionUrl: `${SITE_URL}/data-deletion`,
 } as const;
 

@@ -13,7 +13,6 @@ import {
   MessageSquare,
   Moon,
   Package,
-  Phone,
   ScanLine,
   Search,
   Sun,
@@ -26,8 +25,6 @@ import {
   BUSINESS_DETAILS,
   resetCookieConsent,
   SITE_CONTACT_EMAIL,
-  SITE_CONTACT_PHONE_DISPLAY,
-  SITE_CONTACT_PHONE_HREF,
   SITE_LAST_UPDATED,
 } from '@/src/lib/utm';
 
@@ -448,17 +445,11 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
                   <Link href="/legal/cookies" className="hover:underline underline-offset-4">
                     Cookie Policy
                   </Link>
-                  <Link href="/legal/refund" className="hover:underline underline-offset-4">
-                    Refund Policy
-                  </Link>
                   <Link href="/legal/compliance" className="hover:underline underline-offset-4">
                     Business &amp; SDK Audit
                   </Link>
                   <Link href="/data-deletion" className="hover:underline underline-offset-4">
                     Data Deletion
-                  </Link>
-                  <Link href="/unsubscribe" className="hover:underline underline-offset-4">
-                    Unsubscribe
                   </Link>
                   <button
                     type="button"
@@ -483,14 +474,6 @@ export function AppShell({ children, hideNav = false }: AppShellProps) {
                   <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{SITE_CONTACT_EMAIL}</span>
                 </a>
-                <a
-                  href={SITE_CONTACT_PHONE_HREF}
-                  className="inline-flex items-center gap-1.5 hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline underline-offset-4"
-                >
-                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
-                </a>
-                <span>{BUSINESS_DETAILS.supportHours}</span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>Last updated: {SITE_LAST_UPDATED}</span>

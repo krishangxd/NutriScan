@@ -8,7 +8,6 @@ import {
   Leaf,
   Mail,
   Moon,
-  Phone,
   Printer,
   Sun,
 } from 'lucide-react';
@@ -17,8 +16,6 @@ import { SiteUtilities } from './SiteUtilities';
 import {
   BUSINESS_DETAILS,
   SITE_CONTACT_EMAIL,
-  SITE_CONTACT_PHONE_DISPLAY,
-  SITE_CONTACT_PHONE_HREF,
   SITE_LAST_UPDATED,
 } from '@/src/lib/utm';
 
@@ -33,10 +30,8 @@ const LEGAL_NAV = [
   { href: '/legal/privacy', label: 'Privacy Policy' },
   { href: '/legal/terms', label: 'Terms of Service' },
   { href: '/legal/cookies', label: 'Cookie Policy' },
-  { href: '/legal/refund', label: 'Refund Policy' },
   { href: '/legal/compliance', label: 'Business, SDKs & Licenses' },
   { href: '/data-deletion', label: 'Data Deletion' },
-  { href: '/unsubscribe', label: 'Unsubscribe' },
 ];
 
 export function LegalLayout({
@@ -168,19 +163,6 @@ export function LegalLayout({
               <Mail className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{SITE_CONTACT_EMAIL}</span>
             </a>
-            <a
-              href={SITE_CONTACT_PHONE_HREF}
-              className="inline-flex items-center gap-1.5 hover:underline underline-offset-4"
-            >
-              <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
-            </a>
-            <Link
-              href="/unsubscribe"
-              className="hover:underline underline-offset-4"
-            >
-              Unsubscribe
-            </Link>
           </div>
           <span>
             © {new Date().getFullYear()} {BUSINESS_DETAILS.operatorName} · {BUSINESS_DETAILS.domain}

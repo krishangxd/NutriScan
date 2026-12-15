@@ -27,13 +27,6 @@ export default function PrivacyPolicyPage() {
             className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
           >
             {BUSINESS_DETAILS.privacyEmail}
-          </a>{' '}
-          or call{' '}
-          <a
-            href={BUSINESS_DETAILS.phoneHref}
-            className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
-          >
-            {BUSINESS_DETAILS.phoneDisplay}
           </a>
           .
         </p>
@@ -79,8 +72,7 @@ export default function PrivacyPolicyPage() {
             condition checks, and Smart Kitchen recipe filtering via our Python backend.
           </li>
           <li>
-            Respond to support inquiries you initiate and honor unsubscribe or data deletion
-            requests.
+            Respond to support inquiries you initiate and honor data deletion requests.
           </li>
           <li>
             We <strong>never sell your personal data</strong>, run third-party behavioral ad
@@ -94,11 +86,10 @@ export default function PrivacyPolicyPage() {
           4. Children&apos;s Privacy & Age Consent (COPPA / GDPR-K / DPDP)
         </h2>
         <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          NutriScan requires users creating an account to confirm they are at least{' '}
-          <strong>16 years old</strong> (or the applicable age of digital consent in their
-          jurisdiction), or that a <strong>parent or legal guardian</strong> has reviewed this
-          Privacy Policy and provided explicit consent before any minor&apos;s dietary or health
-          preferences are entered. Parents or guardians may inspect or delete a minor&apos;s data at
+          NutriScan is available to users <strong>over 10 years old</strong>. For children aged{' '}
+          <strong>10 or under</strong> (or where local law requires parental consent), a{' '}
+          <strong>parent or legal guardian</strong> must review this Privacy Policy and provide
+          explicit consent before any minor&apos;s dietary or health preferences are entered. Parents or guardians may inspect or delete a minor&apos;s data at
           any time through the{' '}
           <Link href="/data-deletion" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
             Data Deletion Center
@@ -128,13 +119,6 @@ export default function PrivacyPolicyPage() {
             Manage browser storage and opt out of optional UTM referral tracking anytime via our{' '}
             <Link href="/legal/cookies" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
               Cookie Policy
-            </Link>
-            .
-          </li>
-          <li>
-            Unsubscribe from non-essential reminders or emails in one step via our{' '}
-            <Link href="/unsubscribe" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
-              Unsubscribe page
             </Link>
             .
           </li>

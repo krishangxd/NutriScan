@@ -14,25 +14,18 @@ import {
   Mail,
   MessageSquare,
   Package,
-  Phone,
   ScanLine,
   Search,
-  Send,
   ShieldCheck,
   User,
   X,
 } from 'lucide-react';
 import { useNutriScan } from './NutriScanProvider';
 import {
-  BUSINESS_DETAILS,
   captureUtmParams,
   getCookieConsent,
-  getStoredUtm,
   setCookieConsent,
   SITE_CONTACT_EMAIL,
-  SITE_CONTACT_PHONE_DISPLAY,
-  SITE_CONTACT_PHONE_HREF,
-  type UtmAttribution,
 } from '@/src/lib/utm';
 
 interface SiteUtilitiesProps {
@@ -54,9 +47,9 @@ const SITE_PAGES = [
   },
   {
     href: '/scanner',
-    title: 'Food Scanner',
-    subtitle: 'Scan a food photo for freshness, nutrients, and medical checks',
-    keywords: 'scan photo camera freshness nutrients diabetes medical condition',
+    title: 'Food & Barcode Scanner',
+    subtitle: 'Scan a food photo or packaged barcode for nutrition, ingredients, and medical checks',
+    keywords: 'scan photo barcode camera freshness nutrients diabetes medical condition packaged',
     icon: ScanLine,
   },
   {
@@ -109,13 +102,6 @@ const SITE_PAGES = [
     icon: Cookie,
   },
   {
-    href: '/legal/refund',
-    title: 'Refund & Pricing Policy',
-    subtitle: 'Free access, zero hidden fees, and 14-day refund commitment',
-    keywords: 'refund billing pricing policy free',
-    icon: ShieldCheck,
-  },
-  {
     href: '/legal/compliance',
     title: 'Business Details, SDK Audit & Licenses',
     subtitle: 'Brainsmiths Digital details, SDK audit, and font/image licenses',
@@ -128,13 +114,6 @@ const SITE_PAGES = [
     subtitle: 'Permanently delete your account and all stored NutriScan data',
     keywords: 'delete data erase account gdpr right to erasure',
     icon: ShieldCheck,
-  },
-  {
-    href: '/unsubscribe',
-    title: 'Email & Reminder Unsubscribe',
-    subtitle: 'One-step opt out from non-essential emails and nudges',
-    keywords: 'unsubscribe email preferences opt out reminders',
-    icon: Mail,
   },
 ];
 
@@ -165,7 +144,7 @@ export function SiteUtilities({
 }: SiteUtilitiesProps) {
   const pathname = usePathname() || '/';
   const router = useRouter();
-  const { foodItems, recipes, account, privateInfo } = useNutriScan();
+  const { foodItems, recipes } = useNutriScan();
 
   const consent = useSyncExternalStore(
     subscribeConsent,
@@ -176,29 +155,11 @@ export function SiteUtilities({
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [internalContactOpen, setInternalContactOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Contact form state
-  const [contactName, setContactName] = useState('');
-  const [contactEmail, setContactEmail] = useState('');
-  const [contactMessage, setContactMessage] = useState('');
-  const [contactConsent, setContactConsent] = useState(false);
-  const [contactError, setContactError] = useState<string | null>(null);
-  const [contactSuccess, setContactSuccess] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
-  const [utmInfo, setUtmInfo] = useState<UtmAttribution | null>(null);
 
   const isContactOpen = externalContactOpen ?? internalContactOpen;
 
   const openContactModal = () => {
-    setUtmInfo(getStoredUtm());
-    setContactError(null);
-    setContactSuccess(null);
-    if (!contactName && account?.displayName) {
-      setContactName(account.displayName);
-    }
-    if (!contactEmail && privateInfo?.email) {
-      setContactEmail(privateInfo.email);
-    }
     if (onOpenContact) {
       onOpenContact();
     } else {
@@ -257,52 +218,6 @@ export function SiteUtilities({
     } catch {
       // Clipboard may be unavailable
     }
-  };
-
-  const handleContactSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    setContactError(null);
-    setContactSuccess(null);
-
-    const trimmedName = contactName.trim();
-    const trimmedEmail = contactEmail.trim();
-    const trimmedMsg = contactMessage.trim();
-
-    if (trimmedName.length < 2) {
-      setContactError('Please enter your name (at least 2 characters).');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setContactError('Please enter a valid email address so we can reply.');
-      return;
-    }
-    if (trimmedMsg.length < 10) {
-      setContactError('Please write at least 10 characters describing your question or feedback.');
-      return;
-    }
-    if (!contactConsent) {
-      setContactError('Please check the consent box so we may reply to your message.');
-      return;
-    }
-
-    const utmLine = utmInfo
-      ? `Source: ${utmInfo.utm_source || 'direct'} / ${utmInfo.utm_campaign || 'general'}`
-      : '';
-    const subject = encodeURIComponent(`NutriScan Support from ${trimmedName}`);
-    const body = encodeURIComponent(
-      `${trimmedMsg}\n\nFrom: ${trimmedName} (${trimmedEmail})\nPage: ${pathname}${utmLine ? `\n${utmLine}` : ''}\n\n---\nManage email preferences or unsubscribe: ${BUSINESS_DETAILS.unsubscribeUrl}?email=${encodeURIComponent(trimmedEmail)}`
-    );
-
-    setContactSuccess(
-      `Message validated and ready. You can also send it directly via email to ${SITE_CONTACT_EMAIL}.`
-    );
-    setContactMessage('');
-    setContactConsent(false);
-
-    // Open mail client without using window.open (iframe-safe anchor navigation)
-    const link = document.createElement('a');
-    link.href = `mailto:${SITE_CONTACT_EMAIL}?subject=${subject}&body=${body}`;
-    link.click();
   };
 
   const searchResults = useMemo(() => {
@@ -464,7 +379,7 @@ export function SiteUtilities({
         </div>
       ) : null}
 
-      {/* Contact / Support Modal */}
+      {/* Contact Modal — krishangxd@gmail.com only */}
       {isContactOpen ? (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4 no-print"
@@ -475,16 +390,11 @@ export function SiteUtilities({
             if (e.target === e.currentTarget) closeContactModal();
           }}
         >
-          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-6 shadow-xl space-y-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="contact-modal-title" className="font-headline font-bold text-lg">
-                  Contact NutriScan Support
-                </h2>
-                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">
-                  Questions, feedback, or bug reports — reach us directly.
-                </p>
-              </div>
+          <div className="w-full max-w-sm rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="contact-modal-title" className="font-headline font-bold text-lg">
+                Contact
+              </h2>
               <button
                 type="button"
                 onClick={closeContactModal}
@@ -495,125 +405,27 @@ export function SiteUtilities({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 min-w-0">
-                <a
-                  href={`mailto:${SITE_CONTACT_EMAIL}`}
-                  className="inline-flex items-center gap-1.5 font-medium hover:underline truncate min-w-0"
-                >
-                  <Mail className="w-3.5 h-3.5 shrink-0 text-light-primary dark:text-dark-primary" />
-                  <span className="truncate">{SITE_CONTACT_EMAIL}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyEmail()}
-                  aria-label="Copy support email"
-                  className="p-1 rounded hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high cursor-pointer shrink-0"
-                >
-                  {copiedEmail ? (
-                    <Check className="w-3.5 h-3.5 text-success" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
+            <div className="flex items-center justify-between gap-2 px-3.5 py-3 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 text-sm min-w-0">
               <a
-                href={SITE_CONTACT_PHONE_HREF}
-                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 font-medium hover:underline"
+                href={`mailto:${SITE_CONTACT_EMAIL}`}
+                className="inline-flex items-center gap-2 font-medium hover:underline truncate min-w-0"
               >
-                <Phone className="w-3.5 h-3.5 shrink-0 text-light-primary dark:text-dark-primary" />
-                <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
+                <Mail className="w-4 h-4 shrink-0 text-light-primary dark:text-dark-primary" />
+                <span className="truncate">{SITE_CONTACT_EMAIL}</span>
               </a>
-            </div>
-
-            <form onSubmit={handleContactSubmit} className="space-y-3" noValidate>
-              <div>
-                <label htmlFor="contact-name" className="block text-xs font-medium mb-1">
-                  Your name
-                </label>
-                <input
-                  id="contact-name"
-                  type="text"
-                  required
-                  value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
-                />
-              </div>
-              <div>
-                <label htmlFor="contact-email" className="block text-xs font-medium mb-1">
-                  Email address
-                </label>
-                <input
-                  id="contact-email"
-                  type="email"
-                  required
-                  value={contactEmail}
-                  onChange={(e) => setContactEmail(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
-                />
-              </div>
-              <div>
-                <label htmlFor="contact-message" className="block text-xs font-medium mb-1">
-                  How can we help?
-                </label>
-                <textarea
-                  id="contact-message"
-                  rows={3}
-                  required
-                  value={contactMessage}
-                  onChange={(e) => setContactMessage(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary dark:focus:ring-dark-primary"
-                />
-              </div>
-
-              <label className="flex items-start gap-2.5 text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={contactConsent}
-                  onChange={(e) => setContactConsent(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-light-primary dark:accent-dark-primary shrink-0"
-                />
-                <span>
-                  I consent to {BUSINESS_DETAILS.operatorName} using my name and email solely to
-                  reply to this support message per the{' '}
-                  <Link
-                    href="/legal/privacy"
-                    onClick={closeContactModal}
-                    className="underline font-medium text-light-on-surface dark:text-dark-on-surface"
-                  >
-                    Privacy Policy
-                  </Link>
-                  .
-                </span>
-              </label>
-
-              {contactError ? (
-                <p
-                  role="alert"
-                  className="p-3 rounded-xl bg-light-error-container/80 dark:bg-dark-error-container/80 text-light-on-error-container dark:text-dark-on-error-container text-xs"
-                >
-                  {contactError}
-                </p>
-              ) : null}
-
-              {contactSuccess ? (
-                <p
-                  role="status"
-                  className="p-3 rounded-xl bg-success/10 border border-success/30 text-success text-xs"
-                >
-                  {contactSuccess}
-                </p>
-              ) : null}
-
               <button
-                type="submit"
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 transition cursor-pointer"
+                type="button"
+                onClick={() => void handleCopyEmail()}
+                aria-label="Copy contact email"
+                className="p-1.5 rounded-lg hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high cursor-pointer shrink-0"
               >
-                <Send className="w-4 h-4" />
-                <span>Send Message</span>
+                {copiedEmail ? (
+                  <Check className="w-4 h-4 text-success" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
               </button>
-            </form>
+            </div>
           </div>
         </div>
       ) : null}
@@ -639,7 +451,7 @@ export function SiteUtilities({
         <button
           type="button"
           onClick={openContactModal}
-          aria-label="Open support and contact form"
+          aria-label="Open contact email"
           className="h-10 px-3.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shadow-sm hover:opacity-95 transition inline-flex items-center gap-2 text-xs font-semibold cursor-pointer"
         >
           <MessageSquare className="w-3.5 h-3.5" />

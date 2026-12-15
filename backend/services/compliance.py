@@ -43,29 +43,5 @@ def process_data_deletion_request(payload: dict[str, Any]) -> dict[str, Any]:
         if self_service_completed
         else "Within 7 business days (and no later than 30 days under GDPR/DPDP)",
         "reasonRecorded": bool(reason),
-        "supportEmail": "support@brainsmiths.in",
-    }
-
-
-def process_unsubscribe_request(payload: dict[str, Any]) -> dict[str, Any]:
-    email = str(payload.get("email") or "").strip().lower()
-    channel = str(payload.get("channel") or "all_non_essential").strip()
-
-    if not EMAIL_RE.match(email):
-        raise ValueError("Please enter a valid email address to unsubscribe.")
-    if channel not in ("all_non_essential", "freshness_reminders", "product_updates"):
-        channel = "all_non_essential"
-
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    receipt_id = f"UNSUB-{secrets.token_hex(4).upper()}"
-
-    return {
-        "receiptId": receipt_id,
-        "status": "unsubscribed",
-        "channel": channel,
-        "processedAt": now_iso,
-        "message": (
-            "Your email preference has been recorded. You will not receive non-essential emails "
-            "or freshness reminder messages. Essential security emails (such as password resets you request) remain unaffected."
-        ),
+        "supportEmail": "krishangxd@gmail.com",
     }

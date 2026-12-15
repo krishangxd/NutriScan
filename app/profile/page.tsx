@@ -14,7 +14,6 @@ import {
   LogOut,
   Mail,
   Moon,
-  Phone,
   Sun,
   Trash2,
 } from 'lucide-react';
@@ -26,11 +25,7 @@ import {
   hasPrivacyPasscode,
   setPrivacyPasscode,
 } from '@/src/lib/privacy-passcode';
-import {
-  SITE_CONTACT_EMAIL,
-  SITE_CONTACT_PHONE_DISPLAY,
-  SITE_CONTACT_PHONE_HREF,
-} from '@/src/lib/utm';
+import { SITE_CONTACT_EMAIL } from '@/src/lib/utm';
 
 export default function ProfileSettingsPage() {
   const {
@@ -343,7 +338,7 @@ export default function ProfileSettingsPage() {
             {/* Support Contact */}
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3">
               <h2 className="font-headline font-semibold text-base">
-                Direct Support
+                Contact
               </h2>
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container">
@@ -357,7 +352,7 @@ export default function ProfileSettingsPage() {
                   <button
                     type="button"
                     onClick={() => void handleCopySupportEmail()}
-                    aria-label="Copy support email"
+                    aria-label="Copy contact email"
                     className="p-1 rounded hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high cursor-pointer"
                   >
                     {copiedEmail ? (
@@ -367,13 +362,6 @@ export default function ProfileSettingsPage() {
                     )}
                   </button>
                 </div>
-                <a
-                  href={SITE_CONTACT_PHONE_HREF}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container font-medium hover:underline"
-                >
-                  <Phone className="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
-                  <span>{SITE_CONTACT_PHONE_DISPLAY}</span>
-                </a>
               </div>
             </section>
 
@@ -520,14 +508,14 @@ export default function ProfileSettingsPage() {
               </details>
             </section>
 
-            {/* Legal, Unsubscribe & Data Deletion Rights */}
+            {/* Legal & Data Deletion Rights */}
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-3">
               <h2 className="font-headline font-semibold text-base">
                 Legal, Privacy &amp; Data Rights
               </h2>
               <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Review our transparent policies, manage email preferences, or submit a full account
-                and data deletion request anytime.
+                Review our transparent policies or submit a full account and data deletion request
+                anytime.
               </p>
               <div className="flex flex-wrap gap-2 text-xs">
                 <Link
@@ -549,22 +537,10 @@ export default function ProfileSettingsPage() {
                   Cookie Policy
                 </Link>
                 <Link
-                  href="/legal/refund"
-                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
-                >
-                  Refund Policy
-                </Link>
-                <Link
                   href="/legal/compliance"
                   className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
                 >
                   SDK Audit &amp; Licenses
-                </Link>
-                <Link
-                  href="/unsubscribe"
-                  className="px-3 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-medium transition"
-                >
-                  Email Unsubscribe
                 </Link>
               </div>
             </section>

@@ -39,23 +39,12 @@ export default function ComplianceOverviewPage() {
           </div>
           <div className="p-3.5 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
             <dt className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Support & Privacy Email
+              Contact Email
             </dt>
             <dd className="font-semibold text-sm mt-0.5">
               <a href={`mailto:${BUSINESS_DETAILS.supportEmail}`} className="underline">
                 {BUSINESS_DETAILS.supportEmail}
               </a>
-            </dd>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40">
-            <dt className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Phone & Support Hours
-            </dt>
-            <dd className="font-semibold text-sm mt-0.5">
-              <a href={BUSINESS_DETAILS.phoneHref} className="underline">
-                {BUSINESS_DETAILS.phoneDisplay}
-              </a>{' '}
-              · {BUSINESS_DETAILS.supportHours} ({BUSINESS_DETAILS.jurisdiction})
             </dd>
           </div>
         </dl>
@@ -162,10 +151,6 @@ export default function ComplianceOverviewPage() {
           Need to exercise your privacy rights? Visit{' '}
           <Link href="/data-deletion" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
             Data Deletion
-          </Link>{' '}
-          or{' '}
-          <Link href="/unsubscribe" className="underline font-medium text-light-on-surface dark:text-dark-on-surface">
-            Unsubscribe
           </Link>
           .
         </p>

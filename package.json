@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "autoprefixer": "^10.4.21",
     "clsx": "^2.1.1",
     "firebase": "^13.4.0",
