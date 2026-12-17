@@ -175,6 +175,10 @@ interface NutriScanContextValue {
       proteinGrams: number;
       carbsGrams: number;
       fatGrams: number;
+      fiberGrams?: number;
+      sugarGrams?: number;
+      sodiumMg?: number;
+      saturatedFatGrams?: number;
       nutritionExplanation: string;
       availableIngredients: string[];
       missingIngredients: string[];
@@ -675,6 +679,10 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
         proteinGrams: number;
         carbsGrams: number;
         fatGrams: number;
+        fiberGrams?: number;
+        sugarGrams?: number;
+        sodiumMg?: number;
+        saturatedFatGrams?: number;
         nutritionExplanation: string;
         availableIngredients: string[];
         missingIngredients: string[];

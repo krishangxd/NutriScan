@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
+import { normalizeThresholds } from '@/src/lib/nutrition-thresholds';
 import {
   formatCategoryLabel,
   serializeMedicalGuidance,
@@ -376,6 +377,7 @@ export function BarcodeScannerPanel() {
           {
             barcode: cleaned,
             medicalConditions: nutritionProfile?.medicalConditions ?? [],
+            thresholds: normalizeThresholds(nutritionProfile),
           },
           30000
         );
@@ -410,6 +412,7 @@ export function BarcodeScannerPanel() {
             imageBase64: base64,
             mimeType,
             medicalConditions: nutritionProfile?.medicalConditions ?? [],
+            thresholds: normalizeThresholds(nutritionProfile),
           },
           35000
         );
@@ -1069,6 +1072,23 @@ export function BarcodeScannerPanel() {
                     {product.traces.join(', ')}
                   </p>
                 ) : null}
+              </div>
+            ) : null}
+
+            {/* Nutrition Threshold Alerts */}
+            {product.thresholdAlerts && product.thresholdAlerts.length > 0 ? (
+              <div className="p-4 rounded-2xl bg-light-error-container/55 dark:bg-dark-error-container/55 border border-light-error/30 dark:border-dark-error/30 space-y-2 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-light-on-error-container dark:text-dark-on-error-container">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Personal Nutrition Threshold Alerts</span>
+                </div>
+                <ul className="space-y-1 text-light-on-error-container dark:text-dark-on-error-container">
+                  {product.thresholdAlerts.map((alert) => (
+                    <li key={`${alert.metric}-${alert.status}`}>
+                      • {alert.detail}
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 

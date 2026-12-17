@@ -174,7 +174,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'title', 'prepMinutes', 'servings', 'healthPriorityInput',
           'tastePriorityInput', 'healthMatchScore', 'tasteMatchScore', 'calories',
-          'proteinGrams', 'carbsGrams', 'fatGrams', 'nutritionExplanation',
+          'proteinGrams', 'carbsGrams', 'fatGrams', 'fiberGrams', 'sugarGrams',
+          'sodiumMg', 'saturatedFatGrams', 'nutritionExplanation',
           'availableIngredients', 'missingIngredients', 'usedInventoryIds', 'steps',
           'allergyWarnings', 'compatibilityStatus', 'isFavorite', 'createdAt', 'updatedAt'
         ])
@@ -192,6 +193,10 @@ service cloud.firestore {
         && data.proteinGrams is int && data.proteinGrams >= 0 && data.proteinGrams <= 500
         && data.carbsGrams is int && data.carbsGrams >= 0 && data.carbsGrams <= 500
         && data.fatGrams is int && data.fatGrams >= 0 && data.fatGrams <= 500
+        && (!('fiberGrams' in data) || (data.fiberGrams is int && data.fiberGrams >= 0 && data.fiberGrams <= 200))
+        && (!('sugarGrams' in data) || (data.sugarGrams is int && data.sugarGrams >= 0 && data.sugarGrams <= 300))
+        && (!('sodiumMg' in data) || (data.sodiumMg is int && data.sodiumMg >= 0 && data.sodiumMg <= 10000))
+        && (!('saturatedFatGrams' in data) || (data.saturatedFatGrams is int && data.saturatedFatGrams >= 0 && data.saturatedFatGrams <= 200))
         && isStringBounded(data.nutritionExplanation, 0, 400)
         && isStringListBounded(data.availableIngredients, 20)
         && isStringListBounded(data.missingIngredients, 20)
@@ -235,7 +240,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
           'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
-          'proteinTargetGrams', 'fiberTargetGrams', 'createdAt', 'updatedAt'
+          'proteinTargetGrams', 'fiberTargetGrams',
+          'maxCaloriesPerServing', 'maxSugarGrams', 'maxCarbsGrams',
+          'maxSodiumMg', 'maxSaturatedFatGrams',
+          'minConfidenceThreshold', 'minRecipeMatchScore',
+          'createdAt', 'updatedAt'
         ])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
@@ -249,6 +258,13 @@ service cloud.firestore {
         && isStringBounded(data.healthcareGuidanceNote, 0, 500)
         && data.proteinTargetGrams is int && data.proteinTargetGrams >= 10 && data.proteinTargetGrams <= 400
         && data.fiberTargetGrams is int && data.fiberTargetGrams >= 5 && data.fiberTargetGrams <= 120
+        && (!('maxCaloriesPerServing' in data) || (data.maxCaloriesPerServing is int && data.maxCaloriesPerServing >= 150 && data.maxCaloriesPerServing <= 2500))
+        && (!('maxSugarGrams' in data) || (data.maxSugarGrams is int && data.maxSugarGrams >= 2 && data.maxSugarGrams <= 150))
+        && (!('maxCarbsGrams' in data) || (data.maxCarbsGrams is int && data.maxCarbsGrams >= 10 && data.maxCarbsGrams <= 300))
+        && (!('maxSodiumMg' in data) || (data.maxSodiumMg is int && data.maxSodiumMg >= 100 && data.maxSodiumMg <= 3000))
+        && (!('maxSaturatedFatGrams' in data) || (data.maxSaturatedFatGrams is int && data.maxSaturatedFatGrams >= 1 && data.maxSaturatedFatGrams <= 100))
+        && (!('minConfidenceThreshold' in data) || (data.minConfidenceThreshold is int && data.minConfidenceThreshold >= 30 && data.minConfidenceThreshold <= 90))
+        && (!('minRecipeMatchScore' in data) || (data.minRecipeMatchScore is int && data.minRecipeMatchScore >= 20 && data.minRecipeMatchScore <= 95))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -419,7 +435,11 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
             'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
-            'proteinTargetGrams', 'fiberTargetGrams', 'updatedAt'
+            'proteinTargetGrams', 'fiberTargetGrams',
+            'maxCaloriesPerServing', 'maxSugarGrams', 'maxCarbsGrams',
+            'maxSodiumMg', 'maxSaturatedFatGrams',
+            'minConfidenceThreshold', 'minRecipeMatchScore',
+            'updatedAt'
           ]);
         allow delete: if isOwner(userId) && docId == 'profile';
       }

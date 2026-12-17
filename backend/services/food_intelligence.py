@@ -1,6 +1,6 @@
 """
 Food Classification, Comprehensive Visual/Freshness/Nutrient/Medical Assessment,
-Medical Condition Checking, and Deterministic Uncertainty Scoring — strictly in Python.
+Macro-Calorie Consistency Reconciliation, Threshold Evaluation, and Deterministic Uncertainty Scoring — strictly in Python.
 """
 
 from __future__ import annotations
@@ -59,12 +59,160 @@ def _to_nonneg_int(val: Any, fallback: int = 0) -> int:
         return fallback
 
 
+def reconcile_macro_calories(nutrients: dict[str, Any]) -> dict[str, Any]:
+    """
+    Validates reported calories against Atwater macro energy (4*P + 4*C + 9*F).
+    Corrects severe discrepancies or missing calorie estimates while preserving realistic fiber adjustments.
+    """
+    protein = float(nutrients.get("proteinGrams") or 0)
+    carbs = float(nutrients.get("carbsGrams") or 0)
+    fat = float(nutrients.get("fatGrams") or 0)
+    fiber = min(carbs, float(nutrients.get("fiberGrams") or 0))
+    sugar = float(nutrients.get("sugarGrams") or 0)
+    sat_fat = float(nutrients.get("saturatedFatGrams") or 0)
+
+    # Ensure sugar <= carbs and satFat <= fat for physical consistency
+    if carbs > 0 and sugar > carbs:
+        nutrients["sugarGrams"] = round(carbs, 1)
+    if fat > 0 and sat_fat > fat:
+        nutrients["saturatedFatGrams"] = round(fat, 1)
+
+    net_carbs = max(0.0, carbs - fiber)
+    # Insoluble/soluble fiber averages ~2 kcal/g
+    expected = int(round(protein * 4.0 + net_carbs * 4.0 + fiber * 2.0 + fat * 9.0))
+    reported = _to_nonneg_int(nutrients.get("calories"), 0)
+
+    if expected > 15:
+        if reported <= 0:
+            nutrients["calories"] = expected
+        else:
+            max_val = max(reported, expected)
+            diff_ratio = abs(reported - expected) / max_val
+            if diff_ratio > 0.45:
+                nutrients["calories"] = expected
+            elif diff_ratio > 0.30:
+                nutrients["calories"] = int(round((reported + expected) / 2.0))
+
+    return nutrients
+
+
+def evaluate_threshold_alerts(
+    nutrients: dict[str, Any],
+    thresholds: dict[str, Any] | None,
+    *,
+    basis_label: str = "",
+) -> list[dict[str, Any]]:
+    if not isinstance(thresholds, dict):
+        return []
+
+    specs = [
+        ("calories", "Calories", "maxCaloriesPerServing", "kcal"),
+        ("sugarGrams", "Sugar", "maxSugarGrams", "g"),
+        ("carbsGrams", "Carbs", "maxCarbsGrams", "g"),
+        ("sodiumMg", "Sodium", "maxSodiumMg", "mg"),
+        ("saturatedFatGrams", "Sat. Fat", "maxSaturatedFatGrams", "g"),
+    ]
+    alerts: list[dict[str, Any]] = []
+    suffix = f" ({basis_label})" if basis_label else ""
+
+    for metric, label, limit_key, unit in specs:
+        raw_limit = thresholds.get(limit_key)
+        raw_actual = nutrients.get(metric)
+        try:
+            limit = float(raw_limit)
+            actual = float(raw_actual)
+        except (TypeError, ValueError):
+            continue
+        if limit <= 0 or actual <= 0:
+            continue
+
+        actual_clean = int(round(actual)) if unit in ("kcal", "mg") else round(actual, 1)
+        limit_clean = int(round(limit))
+
+        if actual > limit:
+            alerts.append(
+                {
+                    "metric": metric,
+                    "label": label,
+                    "actual": actual_clean,
+                    "limit": limit_clean,
+                    "unit": unit,
+                    "status": "exceeded",
+                    "detail": f"{label}{suffix} is ~{actual_clean}{unit}, exceeding your {limit_clean}{unit} threshold.",
+                }
+            )
+        elif actual >= limit * 0.85:
+            alerts.append(
+                {
+                    "metric": metric,
+                    "label": label,
+                    "actual": actual_clean,
+                    "limit": limit_clean,
+                    "unit": unit,
+                    "status": "near",
+                    "detail": f"{label}{suffix} is ~{actual_clean}{unit}, near your {limit_clean}{unit} threshold.",
+                }
+            )
+    return alerts
+
+
+def enforce_medical_verdict_accuracy(
+    medical_guidance: list[dict[str, str]],
+    nutrients: dict[str, Any],
+) -> list[dict[str, str]]:
+    """
+    Prevents overly optimistic LLM verdicts when actual nutrient values conflict with well-established thresholds.
+    """
+    sugar = float(nutrients.get("sugarGrams") or 0)
+    carbs = float(nutrients.get("carbsGrams") or 0)
+    fiber = float(nutrients.get("fiberGrams") or 0)
+    sodium = float(nutrients.get("sodiumMg") or 0)
+    sat_fat = float(nutrients.get("saturatedFatGrams") or 0)
+
+    calibrated: list[dict[str, str]] = []
+    for entry in medical_guidance:
+        cond = entry["condition"]
+        low = cond.lower()
+        verdict = entry["verdict"]
+        reason = entry["reason"]
+
+        if any(k in low for k in ("diabet", "pcos", "insulin")):
+            if sugar >= 30:
+                verdict = "Generally avoid"
+                if "sugar" not in reason.lower():
+                    reason = f"High sugar (~{round(sugar, 1)}g) can spike blood glucose. {reason}"[:180]
+            elif (sugar >= 16 or (carbs >= 45 and fiber < 4)) and verdict == "Generally compatible":
+                verdict = "Eat with caution"
+
+        elif any(k in low for k in ("hypertension", "high bp")):
+            if sodium >= 700:
+                verdict = "Generally avoid"
+            elif sodium >= 400 and verdict == "Generally compatible":
+                verdict = "Eat with caution"
+
+        elif any(k in low for k in ("cholesterol", "heart", "fatty liver")):
+            if sat_fat >= 10:
+                verdict = "Generally avoid"
+            elif sat_fat >= 5 and verdict == "Generally compatible":
+                verdict = "Eat with caution"
+
+        elif any(k in low for k in ("kidney", "ckd")):
+            if sodium >= 600:
+                verdict = "Generally avoid"
+            elif sodium >= 350 and verdict == "Generally compatible":
+                verdict = "Eat with caution"
+
+        calibrated.append({"condition": cond, "verdict": verdict, "reason": reason})
+
+    return calibrated
+
+
 def build_key_nutrients_list(nutrients: dict[str, Any]) -> list[str]:
     macros = [
         f"Calories: ~{nutrients['calories']} kcal ({nutrients['servingBasis']})",
         f"Protein: ~{nutrients['proteinGrams']}g",
         f"Carbs: ~{nutrients['carbsGrams']}g",
-        f"Fat: ~{nutrients['fatGrams']}g",
+        f"Fat: ~{nutrients['fatGrams']}g (Sat: ~{nutrients.get('saturatedFatGrams', 0.0)}g)",
         f"Fiber: ~{nutrients['fiberGrams']}g",
         f"Sugar: ~{nutrients['sugarGrams']}g",
         f"Sodium: ~{nutrients['sodiumMg']}mg",
@@ -190,6 +338,7 @@ def evaluate_uncertainty(
     classification_confidence: float,
     abnormalities: list[str],
     user_context: dict[str, Any],
+    min_confidence_threshold: int = 60,
 ) -> dict[str, Any]:
     score = float(classification_confidence)
     notes: list[str] = []
@@ -213,6 +362,12 @@ def evaluate_uncertainty(
         )
 
     clamped = min(95, max(25, int(round(score))))
+    below_threshold = clamped < min_confidence_threshold
+    if below_threshold:
+        notes.append(
+            f"Overall scan confidence ({clamped}%) is below your {min_confidence_threshold}% threshold; inspect closely or rescan in brighter lighting."
+        )
+
     if clamped >= 80:
         level = "Low"
     elif clamped >= 60:
@@ -223,6 +378,7 @@ def evaluate_uncertainty(
     return {
         "confidenceScore": clamped,
         "uncertaintyLevel": level,
+        "belowConfidenceThreshold": below_threshold,
         "uncertaintyNote": " ".join(notes),
         "canDetermine": [
             f"Likely food category and approximate macro/micronutrient profile for {food_name}",
@@ -247,6 +403,7 @@ def analyze_food_comprehensive(
     medical_conditions: list[str] | None = None,
     user_context: dict[str, Any] | None = None,
     visual_inspection: dict[str, Any] | None = None,
+    thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     category = normalize_category(confirmed_category)
     context = user_context or {}
@@ -255,6 +412,10 @@ def analyze_food_comprehensive(
         if medical_conditions
         else DEFAULT_MEDICAL_CONDITIONS
     )
+
+    min_conf_threshold = 60
+    if isinstance(thresholds, dict) and thresholds.get("minConfidenceThreshold") is not None:
+        min_conf_threshold = min(90, max(30, _to_nonneg_int(thresholds.get("minConfidenceThreshold"), 60)))
 
     has_precomputed_visual = isinstance(visual_inspection, dict) and bool(
         str(visual_inspection.get("visibleConditionSummary") or "").strip()
@@ -317,6 +478,7 @@ def analyze_food_comprehensive(
                     "proteinGrams": {"type": "NUMBER"},
                     "carbsGrams": {"type": "NUMBER"},
                     "fatGrams": {"type": "NUMBER"},
+                    "saturatedFatGrams": {"type": "NUMBER"},
                     "fiberGrams": {"type": "NUMBER"},
                     "sugarGrams": {"type": "NUMBER"},
                     "sodiumMg": {"type": "INTEGER"},
@@ -328,6 +490,7 @@ def analyze_food_comprehensive(
                     "proteinGrams",
                     "carbsGrams",
                     "fatGrams",
+                    "saturatedFatGrams",
                     "fiberGrams",
                     "sugarGrams",
                     "sodiumMg",
@@ -361,7 +524,7 @@ def analyze_food_comprehensive(
         ],
     }
 
-    prompt = f"""Perform a concise, factual freshness window estimate, approximate nutrient estimate, and informational medical-condition suitability check for this food.
+    prompt = f"""Perform a concise, factual freshness window estimate, accurate USDA-aligned nutrient estimate, and informational medical-condition suitability check for this food.
 
 Context:
 {context_lines}
@@ -369,10 +532,9 @@ Context:
 STRICT SAFETY & ACCURACY RULES:
 1. Visible Condition: Report only observable surface traits (color, bruising, wilting, mold-like spots, sliminess). NEVER claim food is guaranteed safe or pathogen-free.
 2. Freshness & Suitability: Never give a guaranteed expiry date. If mold, rot, sliminess, or severe spoilage is visible, set hasConcerningVisualCues=true, suitabilityStatus="do_not_recommend", freshnessStatusLabel="Avoid use". For perishable items (dairy, protein, prepared) without dates, prefer "inspect_carefully".
-3. Approximate Nutrients: Provide realistic approximate macros per standard serving (e.g., "per 100g" or "per 1 medium item") plus 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
-4. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason (e.g., glycemic load, sodium, potassium, purines, saturated fat, gluten, acidity). Never diagnose or tell users to stop medication."""
+3. Accurate Macros & Calories: Use realistic USDA standard reference values for the stated servingBasis (e.g., "per 100g" or "per 1 medium item"). Ensure calories match Atwater energy (~4*protein + 4*netCarbs + 9*fat), sugarGrams <= carbsGrams, and saturatedFatGrams <= fatGrams. Include 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
+4. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason grounded in glycemic load, sugar, sodium, saturated fat, potassium, purines, gluten, or acidity. Never diagnose."""
 
-    # Fast path: reuse Step 1 visual inspection on Groq's ultra-fast text LPU without re-uploading the photo!
     if has_precomputed_visual or not image_base64:
         parts: list[dict[str, Any]] = [{"text": prompt}]
     else:
@@ -386,7 +548,7 @@ STRICT SAFETY & ACCURACY RULES:
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
-        max_completion_tokens=1250,
+        max_completion_tokens=1350,
     )
 
     if not isinstance(parsed, dict):
@@ -420,26 +582,25 @@ STRICT SAFETY & ACCURACY RULES:
         else "Fresh"
     )
 
-    if hard_concern:
-        suitability = "do_not_recommend"
-        label = "Avoid use"
-
     raw_nutrients = parsed.get("nutrients") if isinstance(parsed.get("nutrients"), dict) else {}
-    nutrients = {
-        "servingBasis": str(raw_nutrients.get("servingBasis") or "per 100g"),
-        "calories": _to_nonneg_int(raw_nutrients.get("calories"), 0),
-        "proteinGrams": _round_one(raw_nutrients.get("proteinGrams")),
-        "carbsGrams": _round_one(raw_nutrients.get("carbsGrams")),
-        "fatGrams": _round_one(raw_nutrients.get("fatGrams")),
-        "fiberGrams": _round_one(raw_nutrients.get("fiberGrams")),
-        "sugarGrams": _round_one(raw_nutrients.get("sugarGrams")),
-        "sodiumMg": _to_nonneg_int(raw_nutrients.get("sodiumMg"), 0),
-        "vitaminsAndMinerals": [
-            str(x).strip()
-            for x in (raw_nutrients.get("vitaminsAndMinerals") or [])
-            if str(x).strip()
-        ][:7],
-    }
+    nutrients = reconcile_macro_calories(
+        {
+            "servingBasis": str(raw_nutrients.get("servingBasis") or "per 100g"),
+            "calories": _to_nonneg_int(raw_nutrients.get("calories"), 0),
+            "proteinGrams": _round_one(raw_nutrients.get("proteinGrams")),
+            "carbsGrams": _round_one(raw_nutrients.get("carbsGrams")),
+            "fatGrams": _round_one(raw_nutrients.get("fatGrams")),
+            "saturatedFatGrams": _round_one(raw_nutrients.get("saturatedFatGrams")),
+            "fiberGrams": _round_one(raw_nutrients.get("fiberGrams")),
+            "sugarGrams": _round_one(raw_nutrients.get("sugarGrams")),
+            "sodiumMg": _to_nonneg_int(raw_nutrients.get("sodiumMg"), 0),
+            "vitaminsAndMinerals": [
+                str(x).strip()
+                for x in (raw_nutrients.get("vitaminsAndMinerals") or [])
+                if str(x).strip()
+            ][:7],
+        }
+    )
 
     raw_guidance = parsed.get("medicalGuidance") if isinstance(parsed.get("medicalGuidance"), list) else []
     medical_guidance = []
@@ -455,18 +616,35 @@ STRICT SAFETY & ACCURACY RULES:
                     )[:180],
                 }
             )
-
-    calories_estimate = (
-        str(parsed.get("caloriesEstimate") or "").strip()
-        or f"~{nutrients['calories']} kcal {nutrients['servingBasis']}"
-    )
+    medical_guidance = enforce_medical_verdict_accuracy(medical_guidance, nutrients)
 
     uncertainty = evaluate_uncertainty(
         food_name=confirmed_food_name,
         classification_confidence=classification_confidence,
         abnormalities=abnormalities,
         user_context=context,
+        min_confidence_threshold=min_conf_threshold,
     )
+
+    if hard_concern:
+        suitability = "do_not_recommend"
+        label = "Avoid use"
+    elif uncertainty["belowConfidenceThreshold"] and suitability == "suitable_for_use":
+        suitability = "inspect_carefully"
+        label = "Inspect carefully"
+
+    threshold_alerts = evaluate_threshold_alerts(
+        nutrients,
+        thresholds,
+        basis_label=str(nutrients.get("servingBasis") or "per serving"),
+    )
+
+    calories_estimate = f"~{nutrients['calories']} kcal {nutrients['servingBasis']}"
+    key_nutrients = build_key_nutrients_list(nutrients)
+    for alert in threshold_alerts[:3]:
+        tag = "Over limit" if alert["status"] == "exceeded" else "Near limit"
+        if len(key_nutrients) < 16:
+            key_nutrients.append(f"Threshold ({tag}): {alert['detail']}")
 
     return {
         "visibleCondition": str(
@@ -483,6 +661,7 @@ STRICT SAFETY & ACCURACY RULES:
         "suitabilityStatus": suitability,
         "confidenceScore": uncertainty["confidenceScore"],
         "uncertaintyLevel": uncertainty["uncertaintyLevel"],
+        "belowConfidenceThreshold": uncertainty["belowConfidenceThreshold"],
         "uncertaintyNote": uncertainty["uncertaintyNote"],
         "canDetermine": uncertainty["canDetermine"],
         "cannotDetermine": uncertainty["cannotDetermine"],
@@ -492,8 +671,9 @@ STRICT SAFETY & ACCURACY RULES:
         )[:500],
         "caloriesNote": calories_estimate[:160],
         "nutrients": nutrients,
-        "keyNutrients": build_key_nutrients_list(nutrients),
+        "keyNutrients": key_nutrients,
         "medicalGuidance": medical_guidance,
+        "thresholdAlerts": threshold_alerts,
         "modelVersion": NUTRISCAN_AI_MODEL,
     }
 

@@ -184,6 +184,10 @@ export interface NutriSavedRecipe {
   proteinGrams: number;
   carbsGrams: number;
   fatGrams: number;
+  fiberGrams?: number;
+  sugarGrams?: number;
+  sodiumMg?: number;
+  saturatedFatGrams?: number;
   nutritionExplanation: string;
   availableIngredients: string[];
   missingIngredients: string[];
@@ -222,8 +226,25 @@ export interface NutriNutritionProfile {
   healthcareGuidanceNote: string;
   proteinTargetGrams: number;
   fiberTargetGrams: number;
+  maxCaloriesPerServing?: number;
+  maxSugarGrams?: number;
+  maxCarbsGrams?: number;
+  maxSodiumMg?: number;
+  maxSaturatedFatGrams?: number;
+  minConfidenceThreshold?: number;
+  minRecipeMatchScore?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ThresholdAlertItem {
+  metric: string;
+  label: string;
+  actual: number;
+  limit: number;
+  unit: string;
+  status: 'near' | 'exceeded';
+  detail: string;
 }
 
 export interface VisualInspectionSummary {
@@ -266,6 +287,8 @@ export interface AnalyzeFoodResponse {
   nutrients?: FoodNutrientEstimate;
   keyNutrients: string[];
   medicalGuidance: MedicalConditionGuidance[];
+  thresholdAlerts?: ThresholdAlertItem[];
+  belowConfidenceThreshold?: boolean;
   modelVersion: string;
 }
 
@@ -315,6 +338,7 @@ export interface BarcodeProductInfo {
   caloriesNote: string;
   keyNutrients: string[];
   medicalGuidance: MedicalConditionGuidance[];
+  thresholdAlerts?: ThresholdAlertItem[];
   source: string;
 }
 

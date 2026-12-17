@@ -619,6 +619,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             if isinstance(raw_conditions, list)
             else None
         )
+        raw_thresholds = body.get("thresholds")
+        thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
 
         raw_barcode = body.get("barcode")
         image_base64 = body.get("imageBase64")
@@ -626,7 +628,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
 
         if raw_barcode is not None and str(raw_barcode).strip():
             barcode = clean_barcode(raw_barcode)
-            cache_key = _hash_key("barcode", barcode, json.dumps(conditions or [], sort_keys=True))
+            cache_key = _hash_key(
+                "barcode",
+                barcode,
+                json.dumps(conditions or [], sort_keys=True),
+                json.dumps(thresholds or {}, sort_keys=True),
+            )
             cached = _RESPONSE_CACHE.get(cache_key)
             if cached is not None:
                 self._send_json(HTTPStatus.OK, {"product": cached})
@@ -636,7 +643,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 hit = _RESPONSE_CACHE.get(cache_key)
                 if hit is not None:
                     return hit
-                res = lookup_barcode_product(barcode=barcode, medical_conditions=conditions)
+                res = lookup_barcode_product(
+                    barcode=barcode,
+                    medical_conditions=conditions,
+                    thresholds=thresholds,
+                )
                 _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
                 return res
 
@@ -650,7 +661,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             and mime_type in ALLOWED_MIME_TYPES
         ):
             cache_key = _hash_key(
-                "barcode-img", mime_type, image_base64, json.dumps(conditions or [], sort_keys=True)
+                "barcode-img",
+                mime_type,
+                image_base64,
+                json.dumps(conditions or [], sort_keys=True),
+                json.dumps(thresholds or {}, sort_keys=True),
             )
             cached = _RESPONSE_CACHE.get(cache_key)
             if cached is not None:
@@ -665,6 +680,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                     image_base64=image_base64,
                     mime_type=mime_type,
                     medical_conditions=conditions,
+                    thresholds=thresholds,
                 )
                 _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=900.0)
                 return res
@@ -731,6 +747,9 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 "storageConditions": str(raw_ctx.get("storageConditions") or "")[:240] or None,
             }
 
+        raw_thresholds = body.get("thresholds")
+        thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
+
         cache_key = _hash_key(
             "analyze",
             food_name.lower(),
@@ -738,6 +757,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             int(round(conf_num)),
             json.dumps(conditions or [], sort_keys=True),
             json.dumps(user_ctx, sort_keys=True),
+            json.dumps(thresholds or {}, sort_keys=True),
             json.dumps(visual_inspection, sort_keys=True) if visual_inspection else (image_base64 or ""),
         )
         cached = _RESPONSE_CACHE.get(cache_key)
@@ -758,6 +778,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 medical_conditions=conditions,
                 user_context=user_ctx,
                 visual_inspection=visual_inspection,
+                thresholds=thresholds,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=600.0)
             return res
@@ -823,6 +844,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         profile = body.get("nutritionProfile")
         if not isinstance(profile, dict):
             profile = {"enabled": False}
+        raw_thresholds = body.get("thresholds")
+        thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
 
         result = recommend_recipes(
             inventory=inventory,
@@ -831,6 +854,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             cook_with_what_i_have=cook_with_what,
             profile=profile,
             count=count_int,
+            thresholds=thresholds,
         )
         self._send_json(HTTPStatus.OK, result)
 

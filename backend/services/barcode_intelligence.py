@@ -32,7 +32,10 @@ from backend.gemini_client import (
 from backend.services.food_intelligence import (
     DEFAULT_MEDICAL_CONDITIONS,
     _normalize_verdict,
+    enforce_medical_verdict_accuracy,
+    evaluate_threshold_alerts,
     normalize_category,
+    reconcile_macro_calories,
 )
 
 BARCODE_RE = re.compile(r"^\d{6,14}$")
@@ -276,6 +279,42 @@ def _fetch_upcitemdb(barcode: str) -> dict[str, Any] | None:
     return None
 
 
+def _parse_serving_grams(serving_size: str) -> float | None:
+    if not serving_size:
+        return None
+    # Prefer parenthetical gram/ml measurement like "2 tbsp (30 g)"
+    paren_match = re.search(r"\((\d+(?:[.,]\d+)?)\s*(g|gr|gram|grams|ml)\b", serving_size, re.IGNORECASE)
+    if paren_match:
+        try:
+            val = float(paren_match.group(1).replace(",", "."))
+            return val if 1 <= val <= 2000 else None
+        except ValueError:
+            return None
+    direct_match = re.search(r"\b(\d+(?:[.,]\d+)?)\s*(g|gr|gram|grams|ml)\b", serving_size, re.IGNORECASE)
+    if direct_match:
+        try:
+            val = float(direct_match.group(1).replace(",", "."))
+            return val if 1 <= val <= 2000 else None
+        except ValueError:
+            return None
+    return None
+
+
+def _scale_nutrients_per_serving(per_100g: dict[str, Any], serving_grams: float) -> dict[str, Any]:
+    factor = serving_grams / 100.0
+    return {
+        "calories": int(round(float(per_100g.get("calories") or 0) * factor)),
+        "proteinGrams": round(float(per_100g.get("proteinGrams") or 0) * factor, 1),
+        "carbsGrams": round(float(per_100g.get("carbsGrams") or 0) * factor, 1),
+        "sugarGrams": round(float(per_100g.get("sugarGrams") or 0) * factor, 1),
+        "fatGrams": round(float(per_100g.get("fatGrams") or 0) * factor, 1),
+        "saturatedFatGrams": round(float(per_100g.get("saturatedFatGrams") or 0) * factor, 1),
+        "fiberGrams": round(float(per_100g.get("fiberGrams") or 0) * factor, 1),
+        "sodiumMg": int(round(float(per_100g.get("sodiumMg") or 0) * factor)),
+        "saltGrams": round(float(per_100g.get("saltGrams") or 0) * factor, 2),
+    }
+
+
 def _extract_nutrients(nutriments: dict[str, Any], suffix: str) -> dict[str, Any]:
     kcal = _safe_float(nutriments.get(f"energy-kcal{suffix}"))
     if kcal is None:
@@ -290,7 +329,7 @@ def _extract_nutrients(nutriments: dict[str, Any], suffix: str) -> dict[str, Any
     if salt_g is None and sodium_g is not None:
         salt_g = round(sodium_g * 2.5, 2)
 
-    return {
+    extracted = {
         "calories": int(round(kcal)) if kcal is not None else 0,
         "proteinGrams": round(_safe_float(nutriments.get(f"proteins{suffix}")) or 0.0, 1),
         "carbsGrams": round(_safe_float(nutriments.get(f"carbohydrates{suffix}")) or 0.0, 1),
@@ -301,6 +340,7 @@ def _extract_nutrients(nutriments: dict[str, Any], suffix: str) -> dict[str, Any
         "sodiumMg": int(round(sodium_g * 1000)) if sodium_g is not None else 0,
         "saltGrams": round(salt_g or 0.0, 2),
     }
+    return reconcile_macro_calories(extracted)
 
 
 def _fallback_medical_guidance(
@@ -447,9 +487,10 @@ def _enrich_with_groq(
             parsed.get("healthSummary")
             or "Nutrition and ingredient profile retrieved from packaged product label data."
         )[:360]
-        return guidance, storage, summary
+        return enforce_medical_verdict_accuracy(guidance, nutrients), storage, summary
     except (GeminiServiceError, Exception):
-        return _fallback_medical_guidance(product_name, nutrients, conditions)
+        guidance_fb, storage_fb, summary_fb = _fallback_medical_guidance(product_name, nutrients, conditions)
+        return enforce_medical_verdict_accuracy(guidance_fb, nutrients), storage_fb, summary_fb
 
 
 def _normalize_open_food_facts_product(
@@ -457,6 +498,7 @@ def _normalize_open_food_facts_product(
     cleaned_code: str,
     product: dict[str, Any],
     medical_conditions: list[str] | None,
+    thresholds: dict[str, Any] | None = None,
     source_label: str = "Open Food Facts",
 ) -> dict[str, Any]:
     product_name = (
@@ -485,7 +527,11 @@ def _normalize_open_food_facts_product(
         nutriments.get(f"{k}_serving") is not None
         for k in ("energy-kcal", "proteins", "carbohydrates", "fat", "sugars")
     )
-    per_serving = _extract_nutrients(nutriments, "_serving") if has_serving_data else None
+    if has_serving_data:
+        per_serving = _extract_nutrients(nutriments, "_serving")
+    else:
+        parsed_grams = _parse_serving_grams(serving_size)
+        per_serving = _scale_nutrients_per_serving(per_100g, parsed_grams) if parsed_grams else None
 
     raw_ns = str(product.get("nutriscore_grade") or "").strip().upper()
     nutri_score = raw_ns if raw_ns in ("A", "B", "C", "D", "E") else None
@@ -560,6 +606,12 @@ def _normalize_open_food_facts_product(
     if allergens:
         key_nutrients.append(f"Allergens: {', '.join(allergens[:5])}")
 
+    eval_basis = per_serving if per_serving else per_100g
+    eval_label = f"per {serving_size}" if (per_serving and serving_size) else ("per serving" if per_serving else "per 100g")
+    threshold_alerts = evaluate_threshold_alerts(eval_basis, thresholds, basis_label=eval_label)
+    for alert in threshold_alerts[:2]:
+        key_nutrients.append(f"Threshold: {alert['detail']}")
+
     return {
         "barcode": str(product.get("code") or cleaned_code),
         "productName": product_name,
@@ -590,6 +642,7 @@ def _normalize_open_food_facts_product(
         + (f" ({per_serving['calories']} kcal per {serving_size})" if per_serving and serving_size else ""),
         "keyNutrients": key_nutrients,
         "medicalGuidance": medical_guidance,
+        "thresholdAlerts": threshold_alerts,
         "source": source_label,
     }
 
@@ -599,6 +652,7 @@ def _normalize_upcitemdb_product(
     cleaned_code: str,
     item: dict[str, Any],
     medical_conditions: list[str] | None,
+    thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     title = str(item.get("title") or "").strip()[:140] or f"Packaged Product ({cleaned_code})"
     brand = str(item.get("brand") or "").strip()[:120]
@@ -613,6 +667,7 @@ def _normalize_upcitemdb_product(
             cleaned_code=cleaned_code,
             product=off_match,
             medical_conditions=medical_conditions,
+            thresholds=thresholds,
             source_label="UPCitemdb + Open Food Facts",
         )
         normalized["barcode"] = cleaned_code
@@ -678,6 +733,7 @@ def _normalize_upcitemdb_product(
         "caloriesNote": "Check printed nutrition label on package",
         "keyNutrients": ["Product identified via barcode catalog (nutrition table not yet uploaded to Open Food Facts)"],
         "medicalGuidance": medical_guidance,
+        "thresholdAlerts": [],
         "source": "UPCitemdb",
     }
 
@@ -686,6 +742,7 @@ def lookup_barcode_product(
     *,
     barcode: str,
     medical_conditions: list[str] | None = None,
+    thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cleaned_code = clean_barcode(barcode)
     off_product, off_reachable = _fetch_open_food_facts(cleaned_code)
@@ -694,6 +751,7 @@ def lookup_barcode_product(
             cleaned_code=cleaned_code,
             product=off_product,
             medical_conditions=medical_conditions,
+            thresholds=thresholds,
             source_label="Open Food Facts",
         )
 
@@ -703,6 +761,7 @@ def lookup_barcode_product(
             cleaned_code=cleaned_code,
             item=upc_item,
             medical_conditions=medical_conditions,
+            thresholds=thresholds,
         )
 
     if not off_reachable:
@@ -720,6 +779,7 @@ def lookup_barcode_from_image(
     image_base64: str,
     mime_type: str,
     medical_conditions: list[str] | None = None,
+    thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Vision-assisted barcode reader for photos / camera snapshots where glare,
@@ -777,6 +837,7 @@ def lookup_barcode_from_image(
             return lookup_barcode_product(
                 barcode=raw_digits,
                 medical_conditions=medical_conditions,
+                thresholds=thresholds,
             )
         except BarcodeNotFoundError:
             # Fall through to Open Food Facts name search if the regional barcode wasn't indexed
@@ -792,6 +853,7 @@ def lookup_barcode_from_image(
                 cleaned_code=matched_code,
                 product=off_match,
                 medical_conditions=medical_conditions,
+                thresholds=thresholds,
                 source_label="Open Food Facts (Vision Match)",
             )
 

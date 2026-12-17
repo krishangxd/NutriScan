@@ -22,6 +22,10 @@ import {
 import { AppShell } from '@/components/AppShell';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
+import {
+  evaluateNutrientThresholds,
+  normalizeThresholds,
+} from '@/src/lib/nutrition-thresholds';
 import type { SubstitutionOption } from '@/src/lib/types';
 
 function formatTimer(totalSeconds: number): string {
@@ -131,6 +135,14 @@ function RecipeDetailsContent() {
       (item) => item.consumptionStatus === 'active' && idSet.has(item.id)
     );
   }, [foodItems, recipe]);
+
+  const recipeThresholdAlerts = useMemo(() => {
+    if (!recipe) return [];
+    return evaluateNutrientThresholds(
+      recipe,
+      normalizeThresholds(nutritionProfile)
+    );
+  }, [recipe, nutritionProfile]);
 
   if (!recipe) {
     return (
@@ -490,6 +502,54 @@ function RecipeDetailsContent() {
                 </div>
               </div>
 
+              {(typeof recipe.fiberGrams === 'number' ||
+                typeof recipe.sugarGrams === 'number' ||
+                typeof recipe.sodiumMg === 'number' ||
+                typeof recipe.saturatedFatGrams === 'number') && (
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="p-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container">
+                    <p className="font-mono font-semibold text-sm tabular-nums">
+                      {typeof recipe.fiberGrams === 'number'
+                        ? `${recipe.fiberGrams}g`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Fiber
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container">
+                    <p className="font-mono font-semibold text-sm tabular-nums">
+                      {typeof recipe.sugarGrams === 'number'
+                        ? `${recipe.sugarGrams}g`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Sugar
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container">
+                    <p className="font-mono font-semibold text-sm tabular-nums">
+                      {typeof recipe.saturatedFatGrams === 'number'
+                        ? `${recipe.saturatedFatGrams}g`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Sat. Fat
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container">
+                    <p className="font-mono font-semibold text-sm tabular-nums">
+                      {typeof recipe.sodiumMg === 'number'
+                        ? `${recipe.sodiumMg}mg`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Sodium
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 text-xs">
                 <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono font-semibold">
                   Health {recipe.healthMatchScore}%
@@ -498,6 +558,20 @@ function RecipeDetailsContent() {
                   Taste {recipe.tasteMatchScore}%
                 </span>
               </div>
+
+              {recipeThresholdAlerts.length > 0 ? (
+                <div className="p-3 rounded-xl bg-warning/10 border border-warning/30 space-y-1 text-xs">
+                  <p className="font-semibold text-warning flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Threshold Alerts</span>
+                  </p>
+                  <ul className="space-y-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {recipeThresholdAlerts.map((a) => (
+                      <li key={a.metric}>• {a.detail}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               {recipe.nutritionExplanation ? (
                 <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">

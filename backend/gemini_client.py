@@ -416,6 +416,28 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
             except json.JSONDecodeError:
                 pass
 
+        # Pass 1.5: Recover complete array items if an outer wrapper like {"recipes":[{...},{... (truncated)}
+        if re.match(r'^\{\s*"[a-zA-Z0-9_]+"\s*:\s*\[', cand):
+            key_match = re.match(r'^\{\s*"([a-zA-Z0-9_]+)"\s*:\s*\[', cand)
+            if key_match:
+                outer_key = key_match.group(1)
+                arr_start = key_match.end()
+                recovered_items: list[Any] = []
+                scan_pos = arr_start
+                while scan_pos < len(cand):
+                    while scan_pos < len(cand) and cand[scan_pos] in " \t\r\n,":
+                        scan_pos += 1
+                    if scan_pos >= len(cand) or cand[scan_pos] == "]":
+                        break
+                    try:
+                        elem, end_idx = decoder.raw_decode(cand, scan_pos)
+                        recovered_items.append(elem)
+                        scan_pos = end_idx
+                    except json.JSONDecodeError:
+                        break
+                if recovered_items:
+                    return {outer_key: recovered_items}
+
         # Pass 2: Scan for largest valid JSON object via raw_decode (handles leading/trailing prose)
         best_obj: dict[str, Any] | None = None
         best_len = -1

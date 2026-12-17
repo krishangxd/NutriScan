@@ -10,13 +10,22 @@ import {
   Heart,
   HeartPulse,
   Loader2,
+  RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
+import {
+  THRESHOLD_BOUNDS,
+  computeWeightedRecipeMatch,
+  evaluateNutrientThresholds,
+  normalizeThresholds,
+  passesKitchenThresholds,
+} from '@/src/lib/nutrition-thresholds';
 import type { CompatibilityStatus, NutriSavedRecipe } from '@/src/lib/types';
 
 interface RecommendApiRecipe {
@@ -31,6 +40,10 @@ interface RecommendApiRecipe {
   proteinGrams: number;
   carbsGrams: number;
   fatGrams: number;
+  fiberGrams?: number;
+  sugarGrams?: number;
+  sodiumMg?: number;
+  saturatedFatGrams?: number;
   nutritionExplanation: string;
   availableIngredients: string[];
   missingIngredients: string[];
@@ -53,6 +66,11 @@ export default function SmartKitchenPage() {
   const [healthPriority, setHealthPriority] = useState(75);
   const [tastePriority, setTastePriority] = useState(75);
   const [cookWithWhatIHave, setCookWithWhatIHave] = useState(true);
+  const [minMatchOverride, setMinMatchOverride] = useState<number | null>(null);
+  const [maxPrepMinutes, setMaxPrepMinutes] = useState<number | null>(null);
+  const [enforceCapsOverride, setEnforceCapsOverride] = useState<
+    boolean | null
+  >(null);
   const [tab, setTab] = useState<'all' | 'favorites'>('all');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +79,14 @@ export default function SmartKitchenPage() {
     null
   );
   const [deletingRecipe, setDeletingRecipe] = useState(false);
+
+  const activeThresholds = useMemo(
+    () => normalizeThresholds(nutritionProfile),
+    [nutritionProfile]
+  );
+  const minMatchScore = minMatchOverride ?? activeThresholds.minRecipeMatchScore;
+  const enforceNutritionCaps =
+    enforceCapsOverride ?? Boolean(nutritionProfile?.enabled);
 
   const activeItems = useMemo(
     () => foodItems.filter((i) => i.consumptionStatus === 'active'),
@@ -87,19 +113,56 @@ export default function SmartKitchenPage() {
   const displayedRecipes = useMemo(() => {
     const base =
       tab === 'favorites' ? recipes.filter((r) => r.isFavorite) : recipes;
-    const weightTotal = Math.max(1, healthPriority + tastePriority);
-    return [...base].sort((a, b) => {
-      const scoreA =
-        (a.healthMatchScore * healthPriority +
-          a.tasteMatchScore * tastePriority) /
-        weightTotal;
-      const scoreB =
-        (b.healthMatchScore * healthPriority +
-          b.tasteMatchScore * tastePriority) /
-        weightTotal;
-      return scoreB - scoreA;
-    });
-  }, [recipes, tab, healthPriority, tastePriority]);
+    return base
+      .filter((recipe) =>
+        passesKitchenThresholds(recipe, {
+          minMatchScore,
+          maxPrepMinutes,
+          enforceNutritionCaps,
+          thresholds: activeThresholds,
+          healthPriority,
+          tastePriority,
+        })
+      )
+      .sort((a, b) => {
+        const scoreA = computeWeightedRecipeMatch(
+          a.healthMatchScore,
+          a.tasteMatchScore,
+          healthPriority,
+          tastePriority
+        );
+        const scoreB = computeWeightedRecipeMatch(
+          b.healthMatchScore,
+          b.tasteMatchScore,
+          healthPriority,
+          tastePriority
+        );
+        return scoreB - scoreA;
+      });
+  }, [
+    recipes,
+    tab,
+    healthPriority,
+    tastePriority,
+    minMatchScore,
+    maxPrepMinutes,
+    enforceNutritionCaps,
+    activeThresholds,
+  ]);
+
+  const hiddenByThresholdCount = useMemo(() => {
+    const baseCount =
+      tab === 'favorites'
+        ? recipes.filter((r) => r.isFavorite).length
+        : recipes.length;
+    return Math.max(0, baseCount - displayedRecipes.length);
+  }, [recipes, tab, displayedRecipes.length]);
+
+  const handleResetKitchenFilters = () => {
+    setMinMatchOverride(THRESHOLD_BOUNDS.minRecipeMatchScore.min);
+    setMaxPrepMinutes(null);
+    setEnforceCapsOverride(false);
+  };
 
   const handleFindRecipes = async () => {
     setGenerating(true);
@@ -121,6 +184,12 @@ export default function SmartKitchenPage() {
         tastePriority,
         cookWithWhatIHave,
         count: 3,
+        thresholds: {
+          ...activeThresholds,
+          minMatchScore,
+          maxPrepMinutes,
+          enforceNutritionCaps,
+        },
         nutritionProfile: nutritionProfile
           ? {
               enabled: nutritionProfile.enabled,
@@ -130,26 +199,42 @@ export default function SmartKitchenPage() {
               medicalConditions: nutritionProfile.medicalConditions,
               customRestrictions: nutritionProfile.customRestrictions,
               healthcareGuidanceNote: nutritionProfile.healthcareGuidanceNote,
+              proteinTargetGrams: nutritionProfile.proteinTargetGrams,
+              fiberTargetGrams: nutritionProfile.fiberTargetGrams,
+              ...activeThresholds,
             }
           : undefined,
       };
 
-      const res = await postAiJson<{ recipes: RecommendApiRecipe[] }>(
-        '/api/recipes/recommend',
-        payload
-      );
+      const res = await postAiJson<{
+        recipes: RecommendApiRecipe[];
+        rejectedBySafetyCount?: number;
+        rejectedByThresholdCount?: number;
+      }>('/api/recipes/recommend', payload);
 
       if (!res.recipes || res.recipes.length === 0) {
-        setError(
-          'No safe matching recipes passed your dietary preferences, allergens, and medical condition filters. Try adjusting your ingredients or priorities.'
-        );
+        const threshCount = res.rejectedByThresholdCount ?? 0;
+        const safetyCount = res.rejectedBySafetyCount ?? 0;
+        if (threshCount > 0 && safetyCount === 0) {
+          setError(
+            `${threshCount} safe recipe candidate${threshCount === 1 ? ' was' : 's were'} filtered out by your ${minMatchScore}% match threshold${maxPrepMinutes ? `, ${maxPrepMinutes}m prep cap,` : ''} or strict nutrition caps. Try lowering the Match Threshold slider or loosening nutrition caps.`
+          );
+        } else if (threshCount > 0 && safetyCount > 0) {
+          setError(
+            `No recipes passed both your dietary/medical safety rules (${safetyCount} blocked) and kitchen threshold filters (${threshCount} filtered). Try lowering your Match Threshold or adjusting preferences.`
+          );
+        } else {
+          setError(
+            'No safe matching recipes passed your dietary preferences, allergens, and medical condition filters. Try adjusting your ingredients or priorities.'
+          );
+        }
         return;
       }
 
       await saveGeneratedRecipesBatch(res.recipes);
       setTab('all');
       setSuccessMsg(
-        `Added ${res.recipes.length} recipe${res.recipes.length === 1 ? '' : 's'} matched to your preferences and medical profile.`
+        `Added ${res.recipes.length} recipe${res.recipes.length === 1 ? '' : 's'} matched to your >=${minMatchScore}% threshold and nutrition profile.`
       );
     } catch (err) {
       setError(
@@ -301,21 +386,104 @@ export default function SmartKitchenPage() {
                 </p>
               </div>
 
-              {/* Cook With What I Have Toggle */}
-              <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container cursor-pointer">
-                <div>
-                  <p className="text-sm font-semibold">Cook With What I Have</p>
-                  <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Prioritize recipes using your suitable inventory items first
-                  </p>
+              {/* Minimum Match Threshold Slider */}
+              <div className="space-y-2 pt-1 border-t border-light-outline-variant/35 dark:border-dark-outline-variant/35">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="match-threshold-slider"
+                    className="text-sm font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
+                    <span>Min Match Threshold</span>
+                  </label>
+                  <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container tabular-nums">
+                    &ge; {minMatchScore}%
+                  </span>
                 </div>
                 <input
-                  type="checkbox"
-                  checked={cookWithWhatIHave}
-                  onChange={(e) => setCookWithWhatIHave(e.target.checked)}
-                  className="w-4 h-4 accent-light-primary dark:accent-dark-primary cursor-pointer shrink-0"
+                  id="match-threshold-slider"
+                  type="range"
+                  min={THRESHOLD_BOUNDS.minRecipeMatchScore.min}
+                  max={THRESHOLD_BOUNDS.minRecipeMatchScore.max}
+                  step={5}
+                  value={minMatchScore}
+                  onChange={(e) => setMinMatchOverride(Number(e.target.value))}
+                  className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high accent-light-primary dark:accent-dark-primary cursor-pointer"
                 />
-              </label>
+                <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Only show &amp; keep recipes scoring at least {minMatchScore}%
+                  combined Health/Taste match.
+                </p>
+              </div>
+
+              {/* Max Prep Time Chips */}
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Max Prep Time
+                </span>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[
+                    { label: 'Any', value: null },
+                    { label: '15m', value: 15 },
+                    { label: '30m', value: 30 },
+                    { label: '45m', value: 45 },
+                    { label: '60m', value: 60 },
+                  ].map((opt) => {
+                    const active = maxPrepMinutes === opt.value;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setMaxPrepMinutes(opt.value)}
+                        className={`min-h-[34px] rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                            : 'bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Cook With What I Have & Nutrition Caps */}
+              <div className="space-y-2.5">
+                <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container cursor-pointer">
+                  <div>
+                    <p className="text-sm font-semibold">Cook With What I Have</p>
+                    <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Prioritize recipes using your suitable inventory items first
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={cookWithWhatIHave}
+                    onChange={(e) => setCookWithWhatIHave(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary dark:accent-dark-primary cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container cursor-pointer">
+                  <div>
+                    <p className="text-sm font-semibold">
+                      Enforce Nutrition Thresholds
+                    </p>
+                    <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      &le; {activeThresholds.maxCaloriesPerServing} kcal ·{' '}
+                      {activeThresholds.maxSugarGrams}g sugar ·{' '}
+                      {activeThresholds.maxSodiumMg}mg Na
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={enforceNutritionCaps}
+                    onChange={(e) => setEnforceCapsOverride(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary dark:accent-dark-primary cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
 
               <button
                 type="button"
@@ -408,6 +576,17 @@ export default function SmartKitchenPage() {
                   Favorites ({recipes.filter((r) => r.isFavorite).length})
                 </button>
               </div>
+
+              {hiddenByThresholdCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleResetKitchenFilters}
+                  className="text-xs font-medium text-light-primary dark:text-dark-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Show {hiddenByThresholdCount} filtered out</span>
+                </button>
+              ) : null}
             </div>
 
             {generating ? (
@@ -432,98 +611,146 @@ export default function SmartKitchenPage() {
                   <ChefHat className="w-6 h-6 text-light-primary dark:text-dark-primary" />
                 </div>
                 <h2 className="font-headline font-semibold text-lg">
-                  {tab === 'favorites'
-                    ? 'No favorite recipes saved yet'
-                    : 'Ready when you are'}
+                  {hiddenByThresholdCount > 0
+                    ? 'No recipes match your current thresholds'
+                    : tab === 'favorites'
+                      ? 'No favorite recipes saved yet'
+                      : 'Ready when you are'}
                 </h2>
                 <p className="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-md mx-auto">
-                  {tab === 'favorites'
-                    ? 'Tap the heart button on any recipe to save it here for quick cooking later.'
-                    : 'Click Find Compatible Recipes to generate meals filtered strictly for your dietary preferences and medical conditions.'}
+                  {hiddenByThresholdCount > 0
+                    ? `${hiddenByThresholdCount} saved recipe${hiddenByThresholdCount === 1 ? ' is' : 's are'} hidden because of your ${minMatchScore}% match threshold${maxPrepMinutes ? `, ${maxPrepMinutes}m prep cap,` : ''} or nutrition caps.`
+                    : tab === 'favorites'
+                      ? 'Tap the heart button on any recipe to save it here for quick cooking later.'
+                      : 'Click Find Compatible Recipes to generate meals filtered strictly for your dietary preferences, thresholds, and medical conditions.'}
                 </p>
+                {hiddenByThresholdCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleResetKitchenFilters}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Kitchen Thresholds</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="space-y-3.5">
-                {displayedRecipes.map((recipe) => (
-                  <article
-                    key={recipe.id}
-                    className="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3 hover:border-light-primary/40 transition"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <Link
-                        href={`/recipe?id=${encodeURIComponent(recipe.id)}`}
-                        className="min-w-0 flex-1 space-y-1"
-                      >
-                        <h3 className="font-headline text-lg font-bold leading-snug hover:text-light-primary dark:hover:text-dark-primary transition">
-                          {recipe.title}
-                        </h3>
-                        <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2">
-                          {recipe.nutritionExplanation}
-                        </p>
-                      </Link>
+                {displayedRecipes.map((recipe) => {
+                  const overallMatch = computeWeightedRecipeMatch(
+                    recipe.healthMatchScore,
+                    recipe.tasteMatchScore,
+                    healthPriority,
+                    tastePriority
+                  );
+                  const exceededAlerts = evaluateNutrientThresholds(
+                    recipe,
+                    activeThresholds
+                  ).filter((a) => a.status === 'exceeded');
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void toggleFavoriteRecipe(recipe)}
-                          aria-label={
-                            recipe.isFavorite
-                              ? 'Remove from favorites'
-                              : 'Save to favorites'
-                          }
-                          className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                  return (
+                    <article
+                      key={recipe.id}
+                      className="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-3 hover:border-light-primary/40 transition"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <Link
+                          href={`/recipe?id=${encodeURIComponent(recipe.id)}`}
+                          className="min-w-0 flex-1 space-y-1"
                         >
-                          <Heart
-                            className={`w-4 h-4 ${
+                          <h3 className="font-headline text-lg font-bold leading-snug hover:text-light-primary dark:hover:text-dark-primary transition">
+                            {recipe.title}
+                          </h3>
+                          <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2">
+                            {recipe.nutritionExplanation}
+                          </p>
+                        </Link>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void toggleFavoriteRecipe(recipe)}
+                            aria-label={
                               recipe.isFavorite
-                                ? 'fill-light-error text-light-error dark:fill-dark-error dark:text-dark-error'
-                                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                            }`}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRecipeToDelete(recipe)}
-                          aria-label={`Delete ${recipe.title}`}
-                          className="w-9 h-9 rounded-xl flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                                ? 'Remove from favorites'
+                                : 'Save to favorites'
+                            }
+                            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                          >
+                            <Heart
+                              className={`w-4 h-4 ${
+                                recipe.isFavorite
+                                  ? 'fill-light-error text-light-error dark:fill-dark-error dark:text-dark-error'
+                                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRecipeToDelete(recipe)}
+                            aria-label={`Delete ${recipe.title}`}
+                            className="w-9 h-9 rounded-xl flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono font-semibold tabular-nums">
-                        Health {recipe.healthMatchScore}%
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-mono font-semibold tabular-nums">
-                        Taste {recipe.tasteMatchScore}%
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono">
-                        <Clock className="w-3.5 h-3.5" />
-                        {recipe.prepMinutes}m
-                      </span>
-                      <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono tabular-nums">
-                        {recipe.calories} kcal · {recipe.proteinGrams}g P
-                      </span>
-                    </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2.5 py-1 rounded-lg bg-light-primary/12 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary font-mono font-bold tabular-nums">
+                          Match {overallMatch}%
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono font-semibold tabular-nums">
+                          Health {recipe.healthMatchScore}%
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container font-mono font-semibold tabular-nums">
+                          Taste {recipe.tasteMatchScore}%
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono">
+                          <Clock className="w-3.5 h-3.5" />
+                          {recipe.prepMinutes}m
+                        </span>
+                        <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono tabular-nums">
+                          {recipe.calories} kcal · {recipe.proteinGrams}g P
+                          {typeof recipe.sugarGrams === 'number'
+                            ? ` · ${recipe.sugarGrams}g sugar`
+                            : ''}
+                          {typeof recipe.sodiumMg === 'number'
+                            ? ` · ${recipe.sodiumMg}mg Na`
+                            : ''}
+                        </span>
+                      </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/35 dark:border-dark-outline-variant/35 text-xs">
-                      <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        <strong className="text-success">
-                          {recipe.availableIngredients.length} on hand
-                        </strong>{' '}
-                        · {recipe.missingIngredients.length} to grab
-                      </span>
-                      <Link
-                        href={`/recipe?id=${encodeURIComponent(recipe.id)}`}
-                        className="font-semibold text-light-primary dark:text-dark-primary hover:underline"
-                      >
-                        Open Recipe & Cook →
-                      </Link>
-                    </div>
-                  </article>
-                ))}
+                      {exceededAlerts.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-warning font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Above cap:{' '}
+                            {exceededAlerts
+                              .map((a) => `${a.label} (${a.actual}${a.unit})`)
+                              .join(', ')}
+                          </span>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/35 dark:border-dark-outline-variant/35 text-xs">
+                        <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          <strong className="text-success">
+                            {recipe.availableIngredients.length} on hand
+                          </strong>{' '}
+                          · {recipe.missingIngredients.length} to grab
+                        </span>
+                        <Link
+                          href={`/recipe?id=${encodeURIComponent(recipe.id)}`}
+                          className="font-semibold text-light-primary dark:text-dark-primary hover:underline"
+                        >
+                          Open Recipe & Cook →
+                        </Link>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>

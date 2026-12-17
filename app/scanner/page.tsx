@@ -30,6 +30,7 @@ import { AppShell } from '@/components/AppShell';
 import { BarcodeScannerPanel } from '@/components/BarcodeScannerPanel';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
+import { normalizeThresholds } from '@/src/lib/nutrition-thresholds';
 import { localPhotoStorage } from '@/src/lib/photo-storage';
 import {
   FOOD_CATEGORIES,
@@ -118,6 +119,10 @@ function ScannerWorkflow() {
       ? 'barcode'
       : 'photo';
   const { foodItems, nutritionProfile, saveScanAssessment } = useNutriScan();
+  const activeThresholds = useMemo(
+    () => normalizeThresholds(nutritionProfile),
+    [nutritionProfile]
+  );
 
   const existingItem = useMemo(
     () =>
@@ -337,6 +342,7 @@ function ScannerWorkflow() {
       confirmedCategory: params.category,
       classificationConfidence: params.cls?.classificationConfidence ?? 75,
       medicalConditions: selectedConditions,
+      thresholds: activeThresholds,
       userContext: {
         ...(purchaseDate ? { purchaseDate } : {}),
         ...(openingDate ? { openingDate } : {}),
@@ -1010,7 +1016,18 @@ function ScannerWorkflow() {
                 </Link>
               </div>
               <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Select any conditions to evaluate whether someone with that condition should eat this food.
+                Select any conditions to evaluate whether someone with that
+                condition should eat this food. Active accuracy floor:{' '}
+                <strong className="font-mono">
+                  {activeThresholds.minConfidenceThreshold}% confidence
+                </strong>{' '}
+                · Max{' '}
+                <strong className="font-mono">
+                  {activeThresholds.maxCaloriesPerServing} kcal /{' '}
+                  {activeThresholds.maxSugarGrams}g sugar /{' '}
+                  {activeThresholds.maxSodiumMg}mg sodium
+                </strong>
+                .
               </p>
 
               <div className="flex flex-wrap gap-1.5">

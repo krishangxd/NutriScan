@@ -1,6 +1,7 @@
 """
 Smart Kitchen Recipe Recommendations & Ingredient Substitution Engine — strictly in Python.
-Always filters inventory to independently suitable items and enforces deterministic dietary/medical safety.
+Always filters inventory to independently suitable items, validates macro-calorie accuracy,
+calibrates health/taste match scores, and enforces deterministic dietary/medical/threshold filtering.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from typing import Any
 
 from backend.gemini_client import NUTRISCAN_AI_MODEL, generate_json_with_retry
 from backend.services.dietary_compatibility import evaluate_recipe_compatibility
+from backend.services.food_intelligence import reconcile_macro_calories
 
 
 def _to_int(val: Any, min_val: int, max_val: int, fallback: int) -> int:
@@ -19,6 +21,64 @@ def _to_int(val: Any, min_val: int, max_val: int, fallback: int) -> int:
         return fallback
 
 
+def calibrate_recipe_scores(
+    *,
+    ai_health_score: int,
+    ai_taste_score: int,
+    nutrition: dict[str, Any],
+    warnings: list[dict[str, str]],
+    available_count: int,
+    total_ingredients: int,
+    prep_minutes: int,
+    profile: dict[str, Any],
+    thresholds: dict[str, Any],
+) -> tuple[int, int]:
+    """
+    Combines LLM culinary judgement with deterministic nutritional & inventory scoring
+    so Health Match and Taste Match numbers reflect actual macros and user thresholds.
+    """
+    protein_target_meal = max(12.0, float(profile.get("proteinTargetGrams") or 75) / 3.0)
+    fiber_target_meal = max(5.0, float(profile.get("fiberTargetGrams") or 28) / 3.0)
+
+    protein = float(nutrition.get("proteinGrams") or 0)
+    fiber = float(nutrition.get("fiberGrams") or 0)
+    sugar = float(nutrition.get("sugarGrams") or 0)
+    sodium = float(nutrition.get("sodiumMg") or 0)
+    sat_fat = float(nutrition.get("saturatedFatGrams") or 0)
+    calories = float(nutrition.get("calories") or 0)
+
+    max_cal = float(thresholds.get("maxCaloriesPerServing") or profile.get("maxCaloriesPerServing") or 700)
+    max_sugar = float(thresholds.get("maxSugarGrams") or profile.get("maxSugarGrams") or 25)
+    max_sodium = float(thresholds.get("maxSodiumMg") or profile.get("maxSodiumMg") or 650)
+    max_sat_fat = float(thresholds.get("maxSaturatedFatGrams") or profile.get("maxSaturatedFatGrams") or 12)
+
+    det_health = 72.0
+    det_health += min(14.0, (protein / protein_target_meal) * 12.0)
+    det_health += min(10.0, (fiber / fiber_target_meal) * 9.0)
+
+    if calories > max_cal:
+        det_health -= min(18.0, ((calories - max_cal) / max(1.0, max_cal)) * 28.0)
+    if sugar > max_sugar:
+        det_health -= min(16.0, ((sugar - max_sugar) / max(1.0, max_sugar)) * 24.0)
+    if sodium > max_sodium:
+        det_health -= min(16.0, ((sodium - max_sodium) / max(1.0, max_sodium)) * 24.0)
+    if sat_fat > max_sat_fat:
+        det_health -= min(12.0, ((sat_fat - max_sat_fat) / max(1.0, max_sat_fat)) * 20.0)
+
+    warn_count = sum(1 for w in warnings if w.get("severity") == "warning")
+    det_health -= warn_count * 6.0
+
+    health_score = _to_int(0.45 * ai_health_score + 0.55 * det_health, 15, 99, ai_health_score)
+
+    on_hand_ratio = (available_count / max(1, total_ingredients)) if total_ingredients > 0 else 0.5
+    prep_bonus = 6.0 if prep_minutes <= 30 else 0.0
+    variety_bonus = 6.0 if total_ingredients >= 4 else 2.0
+    det_taste = 66.0 + on_hand_ratio * 16.0 + prep_bonus + variety_bonus
+    taste_score = _to_int(0.60 * ai_taste_score + 0.40 * det_taste, 20, 99, ai_taste_score)
+
+    return health_score, taste_score
+
+
 def recommend_recipes(
     *,
     inventory: list[dict[str, Any]],
@@ -27,6 +87,7 @@ def recommend_recipes(
     cook_with_what_i_have: bool,
     profile: dict[str, Any],
     count: int = 3,
+    thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     suitable_items = [
         {
@@ -50,6 +111,28 @@ def recommend_recipes(
         if item["latestFreshnessLabel"] in ("Use soon", "Peak")
     ]
     target_count = min(3, max(1, count))
+    has_strict_filters = bool(
+        profile
+        and profile.get("enabled")
+        and (
+            profile.get("medicalConditions")
+            or profile.get("allergies")
+            or profile.get("intolerances")
+            or profile.get("dietaryPreferences")
+            or profile.get("customRestrictions")
+        )
+    ) or bool(isinstance(thresholds, dict) and thresholds.get("enforceNutritionCaps"))
+    candidate_count = min(4, target_count + 1) if has_strict_filters else target_count
+
+    thresh = thresholds if isinstance(thresholds, dict) else {}
+    min_match_score = _to_int(thresh.get("minMatchScore"), 0, 95, 0)
+    raw_max_prep = thresh.get("maxPrepMinutes")
+    max_prep_minutes = (
+        _to_int(raw_max_prep, 5, 480, 480)
+        if isinstance(raw_max_prep, (int, float)) and raw_max_prep > 0
+        else None
+    )
+    enforce_caps = bool(thresh.get("enforceNutritionCaps", False))
 
     if suitable_items:
         inventory_text = "\n".join(
@@ -70,35 +153,52 @@ def recommend_recipes(
         else "Use the user inventory sensibly to minimize waste."
     )
 
+    constraint_parts: list[str] = []
     if profile and profile.get("enabled"):
-        dietary_parts = []
         if profile.get("medicalConditions"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"STRICT MEDICAL CONDITIONS TO HONOR (ONLY suggest recipes aligned with these): {', '.join(profile['medicalConditions'])}."
             )
         if profile.get("allergies"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"STRICTLY EXCLUDE ALLERGENS: {', '.join(profile['allergies'])}."
             )
         if profile.get("intolerances"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"STRICTLY EXCLUDE INTOLERANCES: {', '.join(profile['intolerances'])}."
             )
         if profile.get("dietaryPreferences"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"STRICT DIETARY PREFERENCES (ONLY suggest matching recipes): {', '.join(profile['dietaryPreferences'])}."
             )
         if profile.get("customRestrictions"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"STRICT RESTRICTIONS: {', '.join(profile['customRestrictions'])}."
             )
         if profile.get("healthcareGuidanceNote"):
-            dietary_parts.append(
+            constraint_parts.append(
                 f"User-entered healthcare guidance note (honor strictly without diagnosing): {profile['healthcareGuidanceNote']}"
             )
-        dietary_text = "\n".join(dietary_parts) or "No dietary profile restrictions active."
-    else:
-        dietary_text = "No dietary profile restrictions active."
+
+    merged_caps = {**(profile if isinstance(profile, dict) else {}), **thresh}
+    cap_hints: list[str] = []
+    if merged_caps.get("maxCaloriesPerServing"):
+        cap_hints.append(f"<= {int(merged_caps['maxCaloriesPerServing'])} kcal/serving")
+    if merged_caps.get("maxSugarGrams"):
+        cap_hints.append(f"<= {int(merged_caps['maxSugarGrams'])}g sugar/serving")
+    if merged_caps.get("maxCarbsGrams"):
+        cap_hints.append(f"<= {int(merged_caps['maxCarbsGrams'])}g carbs/serving")
+    if merged_caps.get("maxSodiumMg"):
+        cap_hints.append(f"<= {int(merged_caps['maxSodiumMg'])}mg sodium/serving")
+    if merged_caps.get("maxSaturatedFatGrams"):
+        cap_hints.append(f"<= {int(merged_caps['maxSaturatedFatGrams'])}g saturated fat/serving")
+    if max_prep_minutes:
+        cap_hints.append(f"<= {max_prep_minutes} min prep time")
+    if cap_hints:
+        prefix = "REQUIRED NUTRITIONAL CAPS" if enforce_caps else "TARGET NUTRITIONAL THRESHOLDS"
+        constraint_parts.append(f"{prefix}: {', '.join(cap_hints)}.")
+
+    dietary_text = "\n".join(constraint_parts) or "No dietary profile restrictions active."
 
     mode_text = (
         "COOK WITH WHAT I HAVE MODE: Rely almost exclusively on the suitable inventory items below plus basic salt/pepper/oil/water."
@@ -106,7 +206,7 @@ def recommend_recipes(
         else "You may include 1-3 complementary pantry ingredients if needed, clearly marking them availableInInventory: false."
     )
 
-    prompt = f"""Generate {target_count} structured, practical home recipes tailored to:
+    prompt = f"""Generate {candidate_count} distinct, practical home recipes tailored to:
 - Health Priority: {health_priority}/100
 - Taste Priority: {taste_priority}/100
 {mode_text}
@@ -119,9 +219,10 @@ Suitable Inventory Items:
 {dietary_text}
 
 RULES:
-- ONLY generate recipes aligned with the user's declared medical conditions, allergies, intolerances, and dietary preferences.
-- Keep instructions concise (4-6 clear steps) and realistic per-serving nutrition estimates (including sodiumMg). Never make clinical claims.
-- Return a JSON object with a "recipes" array containing exactly {target_count} recipe objects."""
+- ONLY generate recipes aligned with the user's declared medical conditions, allergies, intolerances, dietary preferences, and nutritional thresholds.
+- Provide accurate per-serving USDA-aligned nutrition (calories matching 4*protein + 4*netCarbs + 9*fat, sugarGrams, saturatedFatGrams, fiberGrams, sodiumMg).
+- Keep ingredients focused (5-9 items) and instructions concise (3-5 clear steps) so every recipe is complete. Never make clinical claims.
+- Return a JSON object with a "recipes" array containing {candidate_count} complete recipe objects."""
 
     schema = {
         "type": "OBJECT",
@@ -157,7 +258,9 @@ RULES:
                                 "calories": {"type": "INTEGER"},
                                 "proteinGrams": {"type": "INTEGER"},
                                 "carbsGrams": {"type": "INTEGER"},
+                                "sugarGrams": {"type": "INTEGER"},
                                 "fatGrams": {"type": "INTEGER"},
+                                "saturatedFatGrams": {"type": "INTEGER"},
                                 "fiberGrams": {"type": "INTEGER"},
                                 "sodiumMg": {"type": "INTEGER"},
                                 "highlights": {"type": "ARRAY", "items": {"type": "STRING"}},
@@ -167,8 +270,11 @@ RULES:
                                 "calories",
                                 "proteinGrams",
                                 "carbsGrams",
+                                "sugarGrams",
                                 "fatGrams",
+                                "saturatedFatGrams",
                                 "fiberGrams",
+                                "sodiumMg",
                                 "highlights",
                                 "uncertaintyNote",
                             ],
@@ -196,13 +302,19 @@ RULES:
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
+        max_completion_tokens=4096,
     )
     if isinstance(raw_payload, list):
         raw_list = raw_payload
     elif isinstance(raw_payload, dict):
         if isinstance(raw_payload.get("recipes"), list):
             raw_list = raw_payload["recipes"]
-        elif "title" in raw_payload and "ingredients" in raw_payload:
+        elif (
+            "title" in raw_payload
+            and "ingredients" in raw_payload
+            and isinstance(raw_payload.get("nutrition"), dict)
+            and isinstance(raw_payload.get("instructions"), list)
+        ):
             raw_list = [raw_payload]
         else:
             raw_list = next(
@@ -214,6 +326,10 @@ RULES:
 
     suitable_id_set = {i["id"] for i in suitable_items}
     recipes_out: list[dict[str, Any]] = []
+    rejected_by_safety = 0
+    rejected_by_threshold = 0
+
+    weight_total = max(1, health_priority + taste_priority)
 
     for item in raw_list:
         if not isinstance(item, dict):
@@ -242,23 +358,33 @@ RULES:
                 }
             )
 
-        raw_nut = item.get("nutrition") if isinstance(item.get("nutrition"), dict) else {}
-        nutrition = {
-            "calories": _to_int(raw_nut.get("calories"), 0, 5000, 350),
-            "proteinGrams": _to_int(raw_nut.get("proteinGrams"), 0, 500, 18),
-            "carbsGrams": _to_int(raw_nut.get("carbsGrams"), 0, 500, 38),
-            "fatGrams": _to_int(raw_nut.get("fatGrams"), 0, 500, 14),
-            "fiberGrams": _to_int(raw_nut.get("fiberGrams"), 0, 150, 6),
-            "sodiumMg": _to_int(raw_nut.get("sodiumMg"), 0, 10000, 0)
-            if raw_nut.get("sodiumMg") is not None
-            else None,
-            "highlights": [str(x) for x in (raw_nut.get("highlights") or [])[:3]]
-            or ["Balanced home-cooked estimate"],
-            "uncertaintyNote": str(
-                raw_nut.get("uncertaintyNote")
-                or "Estimated values vary by exact brands, portion sizes, and cooking oils used."
-            ),
-        }
+        raw_nut = item.get("nutrition") if isinstance(item.get("nutrition"), dict) else None
+        raw_steps = [
+            str(s).strip()
+            for s in (item.get("instructions") or [])
+            if str(s).strip()
+        ]
+        # Skip truncated stub objects that lost nutrition or cooking steps
+        if not raw_nut or raw_nut.get("calories") is None or not raw_steps:
+            continue
+        nutrition = reconcile_macro_calories(
+            {
+                "calories": _to_int(raw_nut.get("calories"), 0, 5000, 350),
+                "proteinGrams": _to_int(raw_nut.get("proteinGrams"), 0, 500, 18),
+                "carbsGrams": _to_int(raw_nut.get("carbsGrams"), 0, 500, 38),
+                "sugarGrams": _to_int(raw_nut.get("sugarGrams"), 0, 300, 5),
+                "fatGrams": _to_int(raw_nut.get("fatGrams"), 0, 500, 14),
+                "saturatedFatGrams": _to_int(raw_nut.get("saturatedFatGrams"), 0, 200, 4),
+                "fiberGrams": _to_int(raw_nut.get("fiberGrams"), 0, 150, 6),
+                "sodiumMg": _to_int(raw_nut.get("sodiumMg"), 0, 10000, 350),
+                "highlights": [str(x) for x in (raw_nut.get("highlights") or [])[:3]]
+                or ["Balanced home-cooked estimate"],
+                "uncertaintyNote": str(
+                    raw_nut.get("uncertaintyNote")
+                    or "Estimated values vary by exact brands, portion sizes, and cooking oils used."
+                ),
+            }
+        )
 
         title = str(item.get("title") or "Home Kitchen Recipe")[:140]
         compat = evaluate_recipe_compatibility(
@@ -266,8 +392,16 @@ RULES:
             ingredients=norm_ings,
             nutrition=nutrition,
             profile=profile,
+            thresholds=thresh,
+            strict_thresholds=enforce_caps,
         )
         if not compat["isSafeToRecommend"]:
+            rejected_by_safety += 1
+            continue
+
+        prep_minutes = _to_int(item.get("prepMinutes"), 5, 480, 20)
+        if max_prep_minutes is not None and prep_minutes > max_prep_minutes:
+            rejected_by_threshold += 1
             continue
 
         warnings = compat["warnings"]
@@ -286,6 +420,24 @@ RULES:
                 i["inventoryItemId"] for i in norm_ings if i.get("inventoryItemId")
             )
         )[:20]
+
+        calibrated_health, calibrated_taste = calibrate_recipe_scores(
+            ai_health_score=_to_int(item.get("healthMatchScore"), 0, 100, health_priority),
+            ai_taste_score=_to_int(item.get("tasteMatchScore"), 0, 100, taste_priority),
+            nutrition=nutrition,
+            warnings=warnings,
+            available_count=len(available_ingredients),
+            total_ingredients=len(norm_ings),
+            prep_minutes=prep_minutes,
+            profile=profile if isinstance(profile, dict) else {},
+            thresholds=thresh,
+        )
+        overall_match = int(
+            round((calibrated_health * health_priority + calibrated_taste * taste_priority) / weight_total)
+        )
+        if overall_match < min_match_score:
+            rejected_by_threshold += 1
+            continue
 
         allergy_warnings = [f"{w['label']}: {w['detail']}" for w in warnings][:10]
         has_block = any(w["severity"] == "block" for w in warnings)
@@ -307,16 +459,21 @@ RULES:
         recipes_out.append(
             {
                 "title": title,
-                "prepMinutes": _to_int(item.get("prepMinutes"), 5, 480, 20),
+                "prepMinutes": prep_minutes,
                 "servings": _to_int(item.get("servings"), 1, 24, 2),
                 "healthPriorityInput": health_priority,
                 "tastePriorityInput": taste_priority,
-                "healthMatchScore": _to_int(item.get("healthMatchScore"), 0, 100, health_priority),
-                "tasteMatchScore": _to_int(item.get("tasteMatchScore"), 0, 100, taste_priority),
+                "healthMatchScore": calibrated_health,
+                "tasteMatchScore": calibrated_taste,
+                "overallMatchScore": overall_match,
                 "calories": nutrition["calories"],
                 "proteinGrams": nutrition["proteinGrams"],
                 "carbsGrams": nutrition["carbsGrams"],
                 "fatGrams": nutrition["fatGrams"],
+                "fiberGrams": nutrition["fiberGrams"],
+                "sugarGrams": nutrition["sugarGrams"],
+                "sodiumMg": nutrition["sodiumMg"],
+                "saturatedFatGrams": nutrition["saturatedFatGrams"],
                 "nutritionExplanation": " · ".join(p for p in explanation_parts if p)[:400],
                 "availableIngredients": available_ingredients,
                 "missingIngredients": missing_ingredients,
@@ -327,9 +484,14 @@ RULES:
             }
         )
 
+    recipes_out.sort(key=lambda r: r.get("overallMatchScore", 0), reverse=True)
+    selected = recipes_out[:target_count]
+
     return {
-        "recipes": recipes_out,
+        "recipes": selected,
         "suitableCountUsed": len(suitable_items),
+        "rejectedBySafetyCount": rejected_by_safety,
+        "rejectedByThresholdCount": rejected_by_threshold,
     }
 
 

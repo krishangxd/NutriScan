@@ -33,6 +33,11 @@ import {
   type SuitabilityStatus,
   type UncertaintyLevel,
 } from './types';
+import {
+  DEFAULT_NUTRITION_THRESHOLDS,
+  THRESHOLD_BOUNDS,
+  normalizeThresholds,
+} from './nutrition-thresholds';
 
 function clampString(value: unknown, maxLen: number, fallback = ''): string {
   const s = typeof value === 'string' ? value.trim() : fallback;
@@ -224,6 +229,16 @@ function mapSavedRecipe(
     proteinGrams: Number(data.proteinGrams ?? 0),
     carbsGrams: Number(data.carbsGrams ?? 0),
     fatGrams: Number(data.fatGrams ?? 0),
+    fiberGrams:
+      typeof data.fiberGrams === 'number' ? Number(data.fiberGrams) : undefined,
+    sugarGrams:
+      typeof data.sugarGrams === 'number' ? Number(data.sugarGrams) : undefined,
+    sodiumMg:
+      typeof data.sodiumMg === 'number' ? Number(data.sodiumMg) : undefined,
+    saturatedFatGrams:
+      typeof data.saturatedFatGrams === 'number'
+        ? Number(data.saturatedFatGrams)
+        : undefined,
     nutritionExplanation: String(data.nutritionExplanation || ''),
     availableIngredients: Array.isArray(data.availableIngredients)
       ? data.availableIngredients.map(String)
@@ -276,6 +291,31 @@ function mapNutritionProfile(
   uid: string,
   data: Record<string, unknown>
 ): NutriNutritionProfile {
+  const thresholds = normalizeThresholds({
+    maxCaloriesPerServing:
+      typeof data.maxCaloriesPerServing === 'number'
+        ? data.maxCaloriesPerServing
+        : undefined,
+    maxSugarGrams:
+      typeof data.maxSugarGrams === 'number' ? data.maxSugarGrams : undefined,
+    maxCarbsGrams:
+      typeof data.maxCarbsGrams === 'number' ? data.maxCarbsGrams : undefined,
+    maxSodiumMg:
+      typeof data.maxSodiumMg === 'number' ? data.maxSodiumMg : undefined,
+    maxSaturatedFatGrams:
+      typeof data.maxSaturatedFatGrams === 'number'
+        ? data.maxSaturatedFatGrams
+        : undefined,
+    minConfidenceThreshold:
+      typeof data.minConfidenceThreshold === 'number'
+        ? data.minConfidenceThreshold
+        : undefined,
+    minRecipeMatchScore:
+      typeof data.minRecipeMatchScore === 'number'
+        ? data.minRecipeMatchScore
+        : undefined,
+  });
+
   return {
     ownerId: String(data.ownerId || uid),
     enabled: Boolean(data.enabled),
@@ -295,6 +335,7 @@ function mapNutritionProfile(
     healthcareGuidanceNote: String(data.healthcareGuidanceNote || ''),
     proteinTargetGrams: Number(data.proteinTargetGrams ?? 75),
     fiberTargetGrams: Number(data.fiberTargetGrams ?? 28),
+    ...thresholds,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
   };
@@ -313,6 +354,7 @@ export function defaultNutritionProfile(uid: string): NutriNutritionProfile {
     healthcareGuidanceNote: '',
     proteinTargetGrams: 75,
     fiberTargetGrams: 28,
+    ...DEFAULT_NUTRITION_THRESHOLDS,
     createdAt: now,
     updatedAt: now,
   };
@@ -965,6 +1007,10 @@ export async function saveGeneratedRecipe(
     proteinGrams: number;
     carbsGrams: number;
     fatGrams: number;
+    fiberGrams?: number;
+    sugarGrams?: number;
+    sodiumMg?: number;
+    saturatedFatGrams?: number;
     nutritionExplanation: string;
     availableIngredients: string[];
     missingIngredients: string[];
@@ -991,6 +1037,10 @@ export async function saveGeneratedRecipe(
     proteinGrams: clampInt(input.proteinGrams, 0, 500, 20),
     carbsGrams: clampInt(input.carbsGrams, 0, 500, 40),
     fatGrams: clampInt(input.fatGrams, 0, 500, 14),
+    fiberGrams: clampInt(input.fiberGrams ?? 5, 0, 200, 5),
+    sugarGrams: clampInt(input.sugarGrams ?? 6, 0, 300, 6),
+    sodiumMg: clampInt(input.sodiumMg ?? 380, 0, 10000, 380),
+    saturatedFatGrams: clampInt(input.saturatedFatGrams ?? 4, 0, 200, 4),
     nutritionExplanation: clampString(input.nutritionExplanation, 400, ''),
     availableIngredients: clampStringList(input.availableIngredients, 20, 140),
     missingIngredients: clampStringList(input.missingIngredients, 20, 140),
@@ -1224,6 +1274,50 @@ export async function saveNutritionProfileDoc(
     healthcareGuidanceNote: clampString(input.healthcareGuidanceNote, 500, ''),
     proteinTargetGrams: clampInt(input.proteinTargetGrams, 10, 400, 75),
     fiberTargetGrams: clampInt(input.fiberTargetGrams, 5, 120, 28),
+    maxCaloriesPerServing: clampInt(
+      input.maxCaloriesPerServing ??
+        THRESHOLD_BOUNDS.maxCaloriesPerServing.default,
+      THRESHOLD_BOUNDS.maxCaloriesPerServing.min,
+      THRESHOLD_BOUNDS.maxCaloriesPerServing.max,
+      THRESHOLD_BOUNDS.maxCaloriesPerServing.default
+    ),
+    maxSugarGrams: clampInt(
+      input.maxSugarGrams ?? THRESHOLD_BOUNDS.maxSugarGrams.default,
+      THRESHOLD_BOUNDS.maxSugarGrams.min,
+      THRESHOLD_BOUNDS.maxSugarGrams.max,
+      THRESHOLD_BOUNDS.maxSugarGrams.default
+    ),
+    maxCarbsGrams: clampInt(
+      input.maxCarbsGrams ?? THRESHOLD_BOUNDS.maxCarbsGrams.default,
+      THRESHOLD_BOUNDS.maxCarbsGrams.min,
+      THRESHOLD_BOUNDS.maxCarbsGrams.max,
+      THRESHOLD_BOUNDS.maxCarbsGrams.default
+    ),
+    maxSodiumMg: clampInt(
+      input.maxSodiumMg ?? THRESHOLD_BOUNDS.maxSodiumMg.default,
+      THRESHOLD_BOUNDS.maxSodiumMg.min,
+      THRESHOLD_BOUNDS.maxSodiumMg.max,
+      THRESHOLD_BOUNDS.maxSodiumMg.default
+    ),
+    maxSaturatedFatGrams: clampInt(
+      input.maxSaturatedFatGrams ?? THRESHOLD_BOUNDS.maxSaturatedFatGrams.default,
+      THRESHOLD_BOUNDS.maxSaturatedFatGrams.min,
+      THRESHOLD_BOUNDS.maxSaturatedFatGrams.max,
+      THRESHOLD_BOUNDS.maxSaturatedFatGrams.default
+    ),
+    minConfidenceThreshold: clampInt(
+      input.minConfidenceThreshold ??
+        THRESHOLD_BOUNDS.minConfidenceThreshold.default,
+      THRESHOLD_BOUNDS.minConfidenceThreshold.min,
+      THRESHOLD_BOUNDS.minConfidenceThreshold.max,
+      THRESHOLD_BOUNDS.minConfidenceThreshold.default
+    ),
+    minRecipeMatchScore: clampInt(
+      input.minRecipeMatchScore ?? THRESHOLD_BOUNDS.minRecipeMatchScore.default,
+      THRESHOLD_BOUNDS.minRecipeMatchScore.min,
+      THRESHOLD_BOUNDS.minRecipeMatchScore.max,
+      THRESHOLD_BOUNDS.minRecipeMatchScore.default
+    ),
   };
 
   try {

@@ -27,6 +27,7 @@ import { AppShell } from '@/components/AppShell';
 import { FoodImage } from '@/components/FoodImage';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
+import { normalizeThresholds } from '@/src/lib/nutrition-thresholds';
 import {
   getFoodItemById,
   getScanAssessmentById,
@@ -58,7 +59,11 @@ function AnalysisContent() {
   const requestedItemId = searchParams.get('itemId');
   const requestedScanId = searchParams.get('scanId');
 
-  const { firebaseUser, foodItems } = useNutriScan();
+  const { firebaseUser, foodItems, nutritionProfile } = useNutriScan();
+  const activeThresholds = useMemo(
+    () => normalizeThresholds(nutritionProfile),
+    [nutritionProfile]
+  );
 
   const [item, setItem] = useState<NutriFoodItem | null>(null);
   const [scan, setScan] = useState<NutriScanAssessment | null>(null);
@@ -420,12 +425,24 @@ function AnalysisContent() {
                       sepIdx > 0 ? line.slice(0, sepIdx).trim() : null;
                     const value =
                       sepIdx > 0 ? line.slice(sepIdx + 1).trim() : line;
+                    const isThresholdRow =
+                      label?.toLowerCase().startsWith('threshold') ?? false;
                     return (
                       <div
                         key={`${line}-${index}`}
-                        className="py-2 flex items-baseline justify-between gap-3"
+                        className={`py-2 flex items-baseline justify-between gap-3 ${
+                          isThresholdRow
+                            ? 'text-warning font-semibold'
+                            : ''
+                        }`}
                       >
-                        <dt className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        <dt
+                          className={
+                            isThresholdRow
+                              ? 'text-warning'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }
+                        >
                           {label || 'Nutrient'}
                         </dt>
                         <dd className="font-mono font-semibold text-right tabular-nums">
@@ -702,9 +719,17 @@ function AnalysisContent() {
               <div className="space-y-1.5 pt-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Confidence ({scan.uncertaintyLevel} uncertainty)
+                    Confidence ({scan.uncertaintyLevel} uncertainty · min{' '}
+                    {activeThresholds.minConfidenceThreshold}%)
                   </span>
-                  <span className="font-mono font-semibold tabular-nums">
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      scan.confidenceScore <
+                      activeThresholds.minConfidenceThreshold
+                        ? 'text-warning'
+                        : ''
+                    }`}
+                  >
                     {scan.confidenceScore}%
                   </span>
                 </div>

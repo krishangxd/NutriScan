@@ -12,14 +12,22 @@ import {
   Loader2,
   Lock,
   Plus,
+  RotateCcw,
   Save,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { useNutriScan } from '@/components/NutriScanProvider';
+import {
+  DEFAULT_NUTRITION_THRESHOLDS,
+  THRESHOLD_BOUNDS,
+  normalizeThresholds,
+  validateThresholdsInput,
+} from '@/src/lib/nutrition-thresholds';
 import {
   hasPrivacyPasscode,
   isNutritionUnlocked,
@@ -237,6 +245,28 @@ function PersonalNutritionForm({
   const [fiberTargetGrams, setFiberTargetGrams] = useState(
     initialProfile?.fiberTargetGrams ?? 28
   );
+  const initialThresholds = normalizeThresholds(initialProfile);
+  const [maxCaloriesPerServing, setMaxCaloriesPerServing] = useState(
+    initialThresholds.maxCaloriesPerServing
+  );
+  const [maxSugarGrams, setMaxSugarGrams] = useState(
+    initialThresholds.maxSugarGrams
+  );
+  const [maxCarbsGrams, setMaxCarbsGrams] = useState(
+    initialThresholds.maxCarbsGrams
+  );
+  const [maxSodiumMg, setMaxSodiumMg] = useState(
+    initialThresholds.maxSodiumMg
+  );
+  const [maxSaturatedFatGrams, setMaxSaturatedFatGrams] = useState(
+    initialThresholds.maxSaturatedFatGrams
+  );
+  const [minConfidenceThreshold, setMinConfidenceThreshold] = useState(
+    initialThresholds.minConfidenceThreshold
+  );
+  const [minRecipeMatchScore, setMinRecipeMatchScore] = useState(
+    initialThresholds.minRecipeMatchScore
+  );
 
   const [allergyInput, setAllergyInput] = useState('');
   const [intoleranceInput, setIntoleranceInput] = useState('');
@@ -296,6 +326,21 @@ function PersonalNutritionForm({
       return;
     }
 
+    const thresholdPayload = {
+      maxCaloriesPerServing,
+      maxSugarGrams,
+      maxCarbsGrams,
+      maxSodiumMg,
+      maxSaturatedFatGrams,
+      minConfidenceThreshold,
+      minRecipeMatchScore,
+    };
+    const thresholdError = validateThresholdsInput(thresholdPayload);
+    if (thresholdError) {
+      setFormError(thresholdError);
+      return;
+    }
+
     setSaving(true);
     try {
       await saveNutritionProfile({
@@ -308,9 +353,10 @@ function PersonalNutritionForm({
         healthcareGuidanceNote: healthcareGuidanceNote.trim(),
         proteinTargetGrams,
         fiberTargetGrams,
+        ...thresholdPayload,
       });
       setSavedNotice(
-        'Saved. Food scans and Smart Kitchen recipes will now follow your preferences and medical conditions.'
+        'Saved. Food scans, thresholds, and Smart Kitchen recipes will now follow your preferences and medical conditions.'
       );
     } catch (err) {
       setFormError(
@@ -886,6 +932,228 @@ function PersonalNutritionForm({
             </section>
           </div>
         </div>
+
+        {/* Nutrition, Scan Confidence & Smart Kitchen Thresholds */}
+        <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <SlidersHorizontal className="w-5 h-5 text-light-primary dark:text-dark-primary shrink-0 mt-0.5" />
+              <div>
+                <h2 className="font-headline font-semibold text-base">
+                  Nutrition, Scan &amp; Kitchen Thresholds
+                </h2>
+                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                  Configure per-serving alert limits for scans and barcodes,
+                  minimum visual scan confidence, and Smart Kitchen match cutoffs.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMaxCaloriesPerServing(
+                  DEFAULT_NUTRITION_THRESHOLDS.maxCaloriesPerServing
+                );
+                setMaxSugarGrams(DEFAULT_NUTRITION_THRESHOLDS.maxSugarGrams);
+                setMaxCarbsGrams(DEFAULT_NUTRITION_THRESHOLDS.maxCarbsGrams);
+                setMaxSodiumMg(DEFAULT_NUTRITION_THRESHOLDS.maxSodiumMg);
+                setMaxSaturatedFatGrams(
+                  DEFAULT_NUTRITION_THRESHOLDS.maxSaturatedFatGrams
+                );
+                setMinConfidenceThreshold(
+                  DEFAULT_NUTRITION_THRESHOLDS.minConfidenceThreshold
+                );
+                setMinRecipeMatchScore(
+                  DEFAULT_NUTRITION_THRESHOLDS.minRecipeMatchScore
+                );
+              }}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Defaults</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="max-calories"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Max Calories (kcal)
+              </label>
+              <input
+                id="max-calories"
+                type="number"
+                min={THRESHOLD_BOUNDS.maxCaloriesPerServing.min}
+                max={THRESHOLD_BOUNDS.maxCaloriesPerServing.max}
+                value={maxCaloriesPerServing}
+                onChange={(e) =>
+                  setMaxCaloriesPerServing(
+                    Number(e.target.value) ||
+                      THRESHOLD_BOUNDS.maxCaloriesPerServing.default
+                  )
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="max-sugar"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Max Sugar (g)
+              </label>
+              <input
+                id="max-sugar"
+                type="number"
+                min={THRESHOLD_BOUNDS.maxSugarGrams.min}
+                max={THRESHOLD_BOUNDS.maxSugarGrams.max}
+                value={maxSugarGrams}
+                onChange={(e) =>
+                  setMaxSugarGrams(
+                    Number(e.target.value) ||
+                      THRESHOLD_BOUNDS.maxSugarGrams.default
+                  )
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="max-carbs"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Max Carbs (g)
+              </label>
+              <input
+                id="max-carbs"
+                type="number"
+                min={THRESHOLD_BOUNDS.maxCarbsGrams.min}
+                max={THRESHOLD_BOUNDS.maxCarbsGrams.max}
+                value={maxCarbsGrams}
+                onChange={(e) =>
+                  setMaxCarbsGrams(
+                    Number(e.target.value) ||
+                      THRESHOLD_BOUNDS.maxCarbsGrams.default
+                  )
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="max-sodium"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Max Sodium (mg)
+              </label>
+              <input
+                id="max-sodium"
+                type="number"
+                min={THRESHOLD_BOUNDS.maxSodiumMg.min}
+                max={THRESHOLD_BOUNDS.maxSodiumMg.max}
+                value={maxSodiumMg}
+                onChange={(e) =>
+                  setMaxSodiumMg(
+                    Number(e.target.value) ||
+                      THRESHOLD_BOUNDS.maxSodiumMg.default
+                  )
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+              />
+            </div>
+
+            <div className="space-y-1 col-span-2 sm:col-span-1">
+              <label
+                htmlFor="max-sat-fat"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Max Sat. Fat (g)
+              </label>
+              <input
+                id="max-sat-fat"
+                type="number"
+                min={THRESHOLD_BOUNDS.maxSaturatedFatGrams.min}
+                max={THRESHOLD_BOUNDS.maxSaturatedFatGrams.max}
+                value={maxSaturatedFatGrams}
+                onChange={(e) =>
+                  setMaxSaturatedFatGrams(
+                    Number(e.target.value) ||
+                      THRESHOLD_BOUNDS.maxSaturatedFatGrams.default
+                  )
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="min-confidence-threshold"
+                  className="text-xs font-semibold"
+                >
+                  Minimum Scan Confidence Threshold
+                </label>
+                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container tabular-nums">
+                  {minConfidenceThreshold}%
+                </span>
+              </div>
+              <input
+                id="min-confidence-threshold"
+                type="range"
+                min={THRESHOLD_BOUNDS.minConfidenceThreshold.min}
+                max={THRESHOLD_BOUNDS.minConfidenceThreshold.max}
+                step={5}
+                value={minConfidenceThreshold}
+                onChange={(e) =>
+                  setMinConfidenceThreshold(Number(e.target.value))
+                }
+                className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high accent-light-primary dark:accent-dark-primary cursor-pointer"
+              />
+              <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                Scans below {minConfidenceThreshold}% confidence are
+                automatically flagged &ldquo;Inspect carefully&rdquo; before
+                Smart Kitchen use.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="min-recipe-match-threshold"
+                  className="text-xs font-semibold"
+                >
+                  Minimum Kitchen Match Threshold
+                </label>
+                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container tabular-nums">
+                  {minRecipeMatchScore}%
+                </span>
+              </div>
+              <input
+                id="min-recipe-match-threshold"
+                type="range"
+                min={THRESHOLD_BOUNDS.minRecipeMatchScore.min}
+                max={THRESHOLD_BOUNDS.minRecipeMatchScore.max}
+                step={5}
+                value={minRecipeMatchScore}
+                onChange={(e) =>
+                  setMinRecipeMatchScore(Number(e.target.value))
+                }
+                className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high accent-light-primary dark:accent-dark-primary cursor-pointer"
+              />
+              <p className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                Smart Kitchen defaults to hiding recipes scoring below{' '}
+                {minRecipeMatchScore}% combined Health &amp; Taste match.
+              </p>
+            </div>
+          </div>
+        </section>
 
         {/* Form Error / Success Feedback */}
         {formError ? (
