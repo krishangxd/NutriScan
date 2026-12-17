@@ -225,7 +225,148 @@ def build_key_nutrients_list(nutrients: dict[str, Any]) -> list[str]:
     return (macros + micros)[:14]
 
 
-def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
+VALID_STORAGE_LOCATIONS = {
+    "Fridge",
+    "Crisper Drawer",
+    "Freezer",
+    "Pantry",
+    "Countertop",
+    "Cool Dark Shelf",
+}
+
+
+def _normalize_storage_location(value: Any, category: str) -> str:
+    raw = str(value or "").strip()
+    for loc in VALID_STORAGE_LOCATIONS:
+        if loc.lower() == raw.lower():
+            return loc
+    if category == "produce":
+        return "Crisper Drawer"
+    if category in ("pantry", "bakery"):
+        return "Pantry"
+    return "Fridge"
+
+
+def _normalize_detected_items(
+    raw_items: Any,
+    *,
+    fallback_name: str,
+    fallback_category: str,
+    fallback_storage: str,
+    fallback_qty: float,
+    fallback_unit: str,
+    fallback_conf: int,
+    is_food: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+
+    if isinstance(raw_items, list):
+        for entry in raw_items[:10]:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip()[:100]
+            if not name:
+                continue
+            key = name.lower()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+
+            cat = normalize_category(entry.get("category") or fallback_category)
+            storage = _normalize_storage_location(
+                entry.get("suggestedStorageLocation"), cat
+            )
+            try:
+                qty = float(entry.get("quantityAmount") or 1)
+                if qty <= 0:
+                    qty = 1.0
+            except (TypeError, ValueError):
+                qty = 1.0
+            qty_clean = round(qty, 2)
+            qty_unit = str(entry.get("quantityUnit") or "serving").strip()[:32] or "serving"
+            portion = str(
+                entry.get("estimatedPortion")
+                or f"{int(qty_clean) if qty_clean.is_integer() else qty_clean} {qty_unit}"
+            ).strip()[:80]
+
+            macros = reconcile_macro_calories(
+                {
+                    "calories": _to_nonneg_int(entry.get("calories"), 0),
+                    "proteinGrams": _round_one(entry.get("proteinGrams")),
+                    "carbsGrams": _round_one(entry.get("carbsGrams")),
+                    "fatGrams": _round_one(entry.get("fatGrams")),
+                    "fiberGrams": _round_one(entry.get("fiberGrams")),
+                    "sugarGrams": _round_one(entry.get("sugarGrams")),
+                    "sodiumMg": _to_nonneg_int(entry.get("sodiumMg"), 0),
+                }
+            )
+            items.append(
+                {
+                    "name": name,
+                    "category": cat,
+                    "estimatedPortion": portion,
+                    "quantityAmount": qty_clean,
+                    "quantityUnit": qty_unit,
+                    "suggestedStorageLocation": storage,
+                    "calories": int(macros["calories"]),
+                    "proteinGrams": float(macros["proteinGrams"]),
+                    "carbsGrams": float(macros["carbsGrams"]),
+                    "fatGrams": float(macros["fatGrams"]),
+                    "fiberGrams": float(macros["fiberGrams"]),
+                    "sugarGrams": float(macros["sugarGrams"]),
+                    "sodiumMg": int(macros["sodiumMg"]),
+                    "confidence": min(
+                        100, max(0, _to_nonneg_int(entry.get("confidence"), fallback_conf))
+                    ),
+                    "visibleCues": str(
+                        entry.get("visibleCues")
+                        or "Visibly distinct item with no severe blemishes noted."
+                    ).strip()[:160],
+                }
+            )
+
+    if not items and is_food and fallback_name and fallback_name != "Unidentified item":
+        items.append(
+            {
+                "name": fallback_name,
+                "category": fallback_category,
+                "estimatedPortion": f"{int(fallback_qty) if float(fallback_qty).is_integer() else fallback_qty} {fallback_unit}",
+                "quantityAmount": round(float(fallback_qty), 2),
+                "quantityUnit": fallback_unit,
+                "suggestedStorageLocation": fallback_storage,
+                "calories": 0,
+                "proteinGrams": 0.0,
+                "carbsGrams": 0.0,
+                "fatGrams": 0.0,
+                "fiberGrams": 0.0,
+                "sugarGrams": 0.0,
+                "sodiumMg": 0,
+                "confidence": fallback_conf,
+                "visibleCues": "Primary detected food item.",
+            }
+        )
+
+    totals = {
+        "calories": sum(i["calories"] for i in items),
+        "proteinGrams": round(sum(i["proteinGrams"] for i in items), 1),
+        "carbsGrams": round(sum(i["carbsGrams"] for i in items), 1),
+        "fatGrams": round(sum(i["fatGrams"] for i in items), 1),
+        "fiberGrams": round(sum(i["fiberGrams"] for i in items), 1),
+        "sugarGrams": round(sum(i["sugarGrams"] for i in items), 1),
+        "sodiumMg": sum(i["sodiumMg"] for i in items),
+    }
+    return items, totals
+
+
+def classify_food(
+    image_base64: str | None = None,
+    mime_type: str | None = None,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    clean_hint = str(hint or "").strip()[:240]
+    has_image = bool(image_base64 and mime_type)
+
     schema = {
         "type": "OBJECT",
         "properties": {
@@ -241,6 +382,46 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
             "visibleConditionSummary": {"type": "STRING"},
             "abnormalities": {"type": "ARRAY", "items": {"type": "STRING"}},
             "hasConcerningVisualCues": {"type": "BOOLEAN"},
+            "detectedItems": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": {"type": "STRING"},
+                        "category": {"type": "STRING"},
+                        "estimatedPortion": {"type": "STRING"},
+                        "quantityAmount": {"type": "NUMBER"},
+                        "quantityUnit": {"type": "STRING"},
+                        "suggestedStorageLocation": {"type": "STRING"},
+                        "calories": {"type": "INTEGER"},
+                        "proteinGrams": {"type": "NUMBER"},
+                        "carbsGrams": {"type": "NUMBER"},
+                        "fatGrams": {"type": "NUMBER"},
+                        "fiberGrams": {"type": "NUMBER"},
+                        "sugarGrams": {"type": "NUMBER"},
+                        "sodiumMg": {"type": "INTEGER"},
+                        "confidence": {"type": "INTEGER"},
+                        "visibleCues": {"type": "STRING"},
+                    },
+                    "required": [
+                        "name",
+                        "category",
+                        "estimatedPortion",
+                        "quantityAmount",
+                        "quantityUnit",
+                        "suggestedStorageLocation",
+                        "calories",
+                        "proteinGrams",
+                        "carbsGrams",
+                        "fatGrams",
+                        "fiberGrams",
+                        "sugarGrams",
+                        "sodiumMg",
+                        "confidence",
+                        "visibleCues",
+                    ],
+                },
+            },
         },
         "required": [
             "isFoodDetected",
@@ -255,27 +436,50 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
             "visibleConditionSummary",
             "abnormalities",
             "hasConcerningVisualCues",
+            "detectedItems",
         ],
     }
 
-    parsed = generate_json_with_retry(
-        parts=[
-            {
-                "text": (
-                    "Identify the primary food item visible in this photo AND briefly describe its observable outer surface condition. "
-                    "Do NOT claim guaranteed food safety. If no food is visible, set isFoodDetected to false. "
-                    "Pick detectedCategory from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
-                    "Pick suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
-                    "In visibleConditionSummary, concisely report observable surface traits (color, ripeness, bruising, wilting, spots, mold-like fuzz, sliminess). "
-                    "List any visible blemishes or spoilage cues in abnormalities (or empty array if none), and set hasConcerningVisualCues=true only if mold, rot, sliminess, or severe spoilage is visible."
-                )
-            },
+    hint_block = (
+        f'\nUser note / dish hint: "{clean_hint}". Incorporate this context accurately.'
+        if clean_hint
+        else ""
+    )
+
+    if has_image:
+        instruction = (
+            "Inspect this food photograph carefully (especially unpackaged meals, cooked plates, bowls, fresh produce, street food, baked goods, drinks, and raw ingredients). "
+            "Detect EVERY distinct visible food item in the photo (up to 8 items) inside `detectedItems` with realistic portion and USDA-aligned macro estimates for each item! "
+            "For example, a dinner plate with grilled chicken, broccoli, and brown rice MUST list all 3 items separately in `detectedItems` AND set `detectedName` to a concise combined meal title like 'Grilled Chicken, Broccoli & Brown Rice Plate'. "
+            "For a single item (like a red apple or loaf of bread), put that 1 item in `detectedItems` and set `detectedName` to its specific name. "
+            "Only set isFoodDetected=false if the image genuinely contains NO food, drink, or edible ingredients whatsoever."
+            f"{hint_block}\n"
+            "Pick category values strictly from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
+            "Pick suggestedStorageLocation strictly from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
+            "In visibleConditionSummary, concisely report observable surface traits (color, browning/sear, ripeness, bruising, wilting, spots, mold-like fuzz, sliminess). "
+            "List visible blemishes/spoilage cues in abnormalities (or empty array if none), and set hasConcerningVisualCues=true only if mold, rot, sliminess, or clear spoilage is visible."
+        )
+        parts: list[dict[str, Any]] = [
+            {"text": instruction},
             {"inlineData": {"mimeType": mime_type, "data": image_base64}},
-        ],
+        ]
+    else:
+        instruction = (
+            f'Parse this user-described unpackaged food or homemade meal into distinct food items: "{clean_hint}". '
+            "Split compound meals into individual items inside `detectedItems` (up to 8 items) with realistic USDA-aligned portions and macros, and set `detectedName` to the concise meal/food title. "
+            "Set isFoodDetected=true unless the text clearly is not food. "
+            "Pick category values from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
+            "Pick suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
+            "Set visibleConditionSummary to explain that this assessment is based on user description without a photograph."
+        )
+        parts = [{"text": instruction}]
+
+    parsed = generate_json_with_retry(
+        parts=parts,
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
-        max_completion_tokens=600,
+        max_completion_tokens=1600,
     )
 
     if not isinstance(parsed, dict):
@@ -299,36 +503,71 @@ def classify_food(image_base64: str, mime_type: str) -> dict[str, Any]:
     )
     visible_summary = str(
         parsed.get("visibleConditionSummary")
-        or "Surface appearance was reviewed under current lighting conditions."
+        or (
+            "Surface appearance was reviewed under current lighting conditions."
+            if has_image
+            else "No photograph supplied; assessment relies on your entered description."
+        )
     )[:400]
     lowered_abn = " ".join(abnormalities).lower()
     has_concerning = bool(parsed.get("hasConcerningVisualCues")) or bool(
         re.search(r"mold|mould|fuzz|rot|spoil|slime|decay", lowered_abn)
     )
 
+    detected_category = normalize_category(parsed.get("detectedCategory"))
+    detected_name = str(
+        parsed.get("detectedName") or clean_hint or "Unidentified item"
+    )[:120]
+    confidence = min(
+        100, max(0, _to_nonneg_int(parsed.get("classificationConfidence"), 72 if clean_hint else 50))
+    )
+    storage_loc = _normalize_storage_location(
+        parsed.get("suggestedStorageLocation"), detected_category
+    )
+    qty_unit = str(parsed.get("suggestedQuantityUnit") or "serving")[:32]
+    is_food = bool(parsed.get("isFoodDetected")) or bool(
+        isinstance(parsed.get("detectedItems"), list) and len(parsed["detectedItems"]) > 0
+    )
+
+    detected_items, meal_totals = _normalize_detected_items(
+        parsed.get("detectedItems"),
+        fallback_name=detected_name,
+        fallback_category=detected_category,
+        fallback_storage=storage_loc,
+        fallback_qty=qty_num,
+        fallback_unit=qty_unit,
+        fallback_conf=confidence,
+        is_food=is_food,
+    )
+
+    if detected_items and detected_name in ("Unidentified item", "Food", "Meal", "Dish", "Plate"):
+        detected_name = (
+            ", ".join(i["name"] for i in detected_items[:3])[:120]
+            if len(detected_items) > 1
+            else detected_items[0]["name"]
+        )
+
     return {
-        "isFoodDetected": bool(parsed.get("isFoodDetected")),
-        "detectedName": str(parsed.get("detectedName") or "Unidentified item")[:120],
-        "detectedCategory": normalize_category(parsed.get("detectedCategory")),
+        "isFoodDetected": is_food,
+        "detectedName": detected_name,
+        "detectedCategory": detected_category,
         "alternativeCandidates": [str(x) for x in alternatives[:3]]
         if isinstance(alternatives, list)
         else [],
-        "classificationConfidence": min(
-            100, max(0, _to_nonneg_int(parsed.get("classificationConfidence"), 50))
-        ),
-        "suggestedStorageLocation": str(
-            parsed.get("suggestedStorageLocation") or "Fridge"
-        )[:80],
+        "classificationConfidence": confidence,
+        "suggestedStorageLocation": storage_loc,
         "suggestedQuantityAmount": qty_num,
-        "suggestedQuantityUnit": str(parsed.get("suggestedQuantityUnit") or "item")[:32],
+        "suggestedQuantityUnit": qty_unit,
         "clarifyingQuestions": [str(x) for x in questions[:3]]
         if isinstance(questions, list) and questions
-        else ["When was this food purchased?", "Has the package been opened?"],
+        else ["When was this food prepared or purchased?", "How has it been stored?"],
         "visualInspection": {
             "visibleConditionSummary": visible_summary,
             "abnormalities": abnormalities,
             "hasConcerningVisualCues": has_concerning,
         },
+        "detectedItems": detected_items,
+        "mealTotals": meal_totals,
     }
 
 
@@ -404,6 +643,7 @@ def analyze_food_comprehensive(
     user_context: dict[str, Any] | None = None,
     visual_inspection: dict[str, Any] | None = None,
     thresholds: dict[str, Any] | None = None,
+    detected_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     category = normalize_category(confirmed_category)
     context = user_context or {}
@@ -416,6 +656,12 @@ def analyze_food_comprehensive(
     min_conf_threshold = 60
     if isinstance(thresholds, dict) and thresholds.get("minConfidenceThreshold") is not None:
         min_conf_threshold = min(90, max(30, _to_nonneg_int(thresholds.get("minConfidenceThreshold"), 60)))
+
+    clean_items = [
+        it
+        for it in (detected_items or [])
+        if isinstance(it, dict) and str(it.get("name") or "").strip()
+    ][:10]
 
     has_precomputed_visual = isinstance(visual_inspection, dict) and bool(
         str(visual_inspection.get("visibleConditionSummary") or "").strip()
@@ -449,6 +695,12 @@ def analyze_food_comprehensive(
         f"Storage conditions: {context.get('storageConditions') or 'Not provided'}",
         f"Medical conditions to evaluate: {', '.join(conditions)}",
     ]
+    if clean_items:
+        item_lines = [
+            f"{str(it.get('name')).strip()} ({str(it.get('estimatedPortion') or '1 serving').strip()}, ~{_to_nonneg_int(it.get('calories'), 0)} kcal)"
+            for it in clean_items
+        ]
+        context_rows.append(f"Detected plate/food components: {'; '.join(item_lines)}")
     if has_precomputed_visual:
         context_rows.append(f"Visual inspection summary from photo: {visual_summary_in}")
         context_rows.append(
@@ -641,9 +893,21 @@ STRICT SAFETY & ACCURACY RULES:
 
     calories_estimate = f"~{nutrients['calories']} kcal {nutrients['servingBasis']}"
     key_nutrients = build_key_nutrients_list(nutrients)
+    if len(clean_items) > 1:
+        for it in clean_items[:6]:
+            it_name = str(it.get("name") or "").strip()
+            it_portion = str(it.get("estimatedPortion") or "serving").strip()
+            it_cal = _to_nonneg_int(it.get("calories"), 0)
+            it_p = _round_one(it.get("proteinGrams"))
+            it_c = _round_one(it.get("carbsGrams"))
+            it_f = _round_one(it.get("fatGrams"))
+            if it_name and len(key_nutrients) < 18:
+                key_nutrients.append(
+                    f"Item ({it_name}): {it_portion} · ~{it_cal} kcal ({it_p}g P / {it_c}g C / {it_f}g F)"
+                )
     for alert in threshold_alerts[:3]:
         tag = "Over limit" if alert["status"] == "exceeded" else "Near limit"
-        if len(key_nutrients) < 16:
+        if len(key_nutrients) < 20:
             key_nutrients.append(f"Threshold ({tag}): {alert['detail']}")
 
     return {

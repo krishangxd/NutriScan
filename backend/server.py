@@ -587,15 +587,26 @@ class NutriScanHandler(BaseHTTPRequestHandler):
     def _handle_identify(self, body: dict[str, Any]) -> None:
         image_base64 = body.get("imageBase64")
         mime_type = body.get("mimeType")
-        if (
-            not isinstance(image_base64, str)
-            or len(image_base64) < 64
-            or len(image_base64) > 7_000_000
-            or mime_type not in ALLOWED_MIME_TYPES
-        ):
-            raise ValueError("Please provide a valid JPEG, PNG, or WebP food image.")
+        hint = require_optional_str(body, "hint", 240)
 
-        cache_key = _hash_key("identify", mime_type, image_base64)
+        has_image = (
+            isinstance(image_base64, str)
+            and 64 <= len(image_base64) <= 7_000_000
+            and mime_type in ALLOWED_MIME_TYPES
+        )
+        has_hint = bool(hint and len(hint) >= 2)
+
+        if not has_image and not has_hint:
+            raise ValueError(
+                "Please provide a valid JPEG, PNG, or WebP food image or describe the food item."
+            )
+
+        cache_key = _hash_key(
+            "identify_v2",
+            mime_type if has_image else "text",
+            image_base64 if has_image else "",
+            hint.lower() if has_hint else "",
+        )
         cached = _RESPONSE_CACHE.get(cache_key)
         if cached is not None:
             self._send_json(HTTPStatus.OK, {"classification": cached})
@@ -605,7 +616,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             hit = _RESPONSE_CACHE.get(cache_key)
             if hit is not None:
                 return hit
-            res = classify_food(image_base64, mime_type)
+            res = classify_food(
+                image_base64=image_base64 if has_image else None,
+                mime_type=mime_type if has_image else None,
+                hint=hint if has_hint else None,
+            )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=300.0)
             return res
 
@@ -749,15 +764,22 @@ class NutriScanHandler(BaseHTTPRequestHandler):
 
         raw_thresholds = body.get("thresholds")
         thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
+        raw_detected_items = body.get("detectedItems")
+        detected_items = (
+            [it for it in raw_detected_items[:10] if isinstance(it, dict)]
+            if isinstance(raw_detected_items, list)
+            else None
+        )
 
         cache_key = _hash_key(
-            "analyze",
+            "analyze_v2",
             food_name.lower(),
             category.lower(),
             int(round(conf_num)),
             json.dumps(conditions or [], sort_keys=True),
             json.dumps(user_ctx, sort_keys=True),
             json.dumps(thresholds or {}, sort_keys=True),
+            json.dumps(detected_items or [], sort_keys=True),
             json.dumps(visual_inspection, sort_keys=True) if visual_inspection else (image_base64 or ""),
         )
         cached = _RESPONSE_CACHE.get(cache_key)
@@ -779,6 +801,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 user_context=user_ctx,
                 visual_inspection=visual_inspection,
                 thresholds=thresholds,
+                detected_items=detected_items,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=600.0)
             return res

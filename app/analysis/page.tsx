@@ -425,27 +425,32 @@ function AnalysisContent() {
                       sepIdx > 0 ? line.slice(0, sepIdx).trim() : null;
                     const value =
                       sepIdx > 0 ? line.slice(sepIdx + 1).trim() : line;
-                    const isThresholdRow =
-                      label?.toLowerCase().startsWith('threshold') ?? false;
+                    const lowerLabel = label?.toLowerCase() ?? '';
+                    const isThresholdRow = lowerLabel.startsWith('threshold');
+                    const isItemRow = lowerLabel.startsWith('item (');
                     return (
                       <div
                         key={`${line}-${index}`}
                         className={`py-2 flex items-baseline justify-between gap-3 ${
                           isThresholdRow
                             ? 'text-warning font-semibold'
-                            : ''
+                            : isItemRow
+                              ? 'bg-light-surface-container-low/60 dark:bg-dark-surface-container/60 px-2 rounded-lg my-0.5'
+                              : ''
                         }`}
                       >
                         <dt
                           className={
                             isThresholdRow
                               ? 'text-warning'
-                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                              : isItemRow
+                                ? 'text-light-primary dark:text-dark-primary font-semibold'
+                                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                           }
                         >
                           {label || 'Nutrient'}
                         </dt>
-                        <dd className="font-mono font-semibold text-right tabular-nums">
+                        <dd className="font-mono font-semibold text-right tabular-nums text-xs">
                           {value}
                         </dd>
                       </div>

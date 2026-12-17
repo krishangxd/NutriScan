@@ -244,6 +244,59 @@ class TestBarcodeAndRecipeCalibration(unittest.TestCase):
         self.assertEqual(parsed["recipes"][0]["title"], "Lemon Herb Salmon")
         self.assertEqual(parsed["recipes"][1]["title"], "Quinoa Bowl")
 
+    def test_multi_item_detected_items_normalization_and_totals(self):
+        from backend.services.food_intelligence import _normalize_detected_items
+
+        items, totals = _normalize_detected_items(
+            [
+                {
+                    "name": "Grilled Chicken Breast",
+                    "category": "protein",
+                    "estimatedPortion": "150g",
+                    "quantityAmount": 150,
+                    "quantityUnit": "g",
+                    "suggestedStorageLocation": "Fridge",
+                    "calories": 900,  # deliberately wrong, should reconcile to ~248
+                    "proteinGrams": 46,
+                    "carbsGrams": 0,
+                    "fatGrams": 5,
+                    "fiberGrams": 0,
+                    "sugarGrams": 0,
+                    "sodiumMg": 110,
+                    "confidence": 94,
+                    "visibleCues": "Seared golden surface.",
+                },
+                {
+                    "name": "Steamed Broccoli",
+                    "category": "produce",
+                    "estimatedPortion": "1 cup (90g)",
+                    "quantityAmount": 1,
+                    "quantityUnit": "cup",
+                    "suggestedStorageLocation": "Crisper Drawer",
+                    "calories": 31,
+                    "proteinGrams": 2.6,
+                    "carbsGrams": 6.0,
+                    "fatGrams": 0.3,
+                    "fiberGrams": 2.4,
+                    "sugarGrams": 1.5,
+                    "sodiumMg": 30,
+                    "confidence": 92,
+                    "visibleCues": "Bright green florets.",
+                },
+            ],
+            fallback_name="Plate",
+            fallback_category="prepared",
+            fallback_storage="Fridge",
+            fallback_qty=1,
+            fallback_unit="serving",
+            fallback_conf=90,
+            is_food=True,
+        )
+        self.assertEqual(len(items), 2)
+        self.assertLess(items[0]["calories"], 300)
+        self.assertEqual(totals["calories"], items[0]["calories"] + items[1]["calories"])
+        self.assertAlmostEqual(totals["proteinGrams"], 48.6, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

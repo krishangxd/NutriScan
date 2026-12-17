@@ -253,6 +253,34 @@ export interface VisualInspectionSummary {
   hasConcerningVisualCues: boolean;
 }
 
+export interface DetectedFoodItem {
+  name: string;
+  category: FoodCategory;
+  estimatedPortion: string;
+  quantityAmount: number;
+  quantityUnit: string;
+  suggestedStorageLocation: string;
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+  sugarGrams: number;
+  sodiumMg: number;
+  confidence: number;
+  visibleCues: string;
+}
+
+export interface MealMacroTotals {
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+  sugarGrams: number;
+  sodiumMg: number;
+}
+
 export interface FoodClassificationResult {
   isFoodDetected: boolean;
   detectedName: string;
@@ -264,6 +292,8 @@ export interface FoodClassificationResult {
   suggestedQuantityUnit: string;
   clarifyingQuestions: string[];
   visualInspection?: VisualInspectionSummary;
+  detectedItems?: DetectedFoodItem[];
+  mealTotals?: MealMacroTotals;
 }
 
 export interface AnalyzeFoodResponse {
