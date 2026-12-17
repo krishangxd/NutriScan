@@ -569,7 +569,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
         except GeminiServiceError as err:
             recorded_status = err.status_code
-            self._send_json(err.status_code, {"error": err.message})
+            extra = (
+                {"Retry-After": str(max(1, int(round(err.retry_after or 3))))}
+                if err.status_code == 429
+                else None
+            )
+            self._send_json(err.status_code, {"error": err.message}, extra_headers=extra)
         except Exception as exc:
             recorded_status = 500
             sys.stderr.write(f"[NutriScan Python Backend] Unhandled error on {path}: {exc}\n")

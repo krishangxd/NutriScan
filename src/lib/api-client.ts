@@ -10,7 +10,8 @@ export class AiRequestError extends Error {
 export async function postAiJson<T>(
   url: string,
   body: unknown,
-  timeoutMs = 45000
+  timeoutMs = 45000,
+  allowRateLimitRetry = true
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -37,6 +38,13 @@ export async function postAiJson<T>(
     );
   } finally {
     clearTimeout(timer);
+  }
+
+  if (response.status === 429 && allowRateLimitRetry) {
+    const rawRetry = Number(response.headers.get('retry-after') || '3');
+    const delayMs = Math.min(6000, Math.max(1500, (Number.isFinite(rawRetry) ? rawRetry : 3) * 1000));
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return postAiJson<T>(url, body, timeoutMs, false);
   }
 
   const contentType = response.headers.get('content-type') || '';

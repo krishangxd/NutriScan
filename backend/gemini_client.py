@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 DEFAULT_AI_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
 NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "llama-3.3-70b-versatile").strip()
 NUTRISCAN_VISION_MODEL = (
-    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-scout-17b-16e-instruct"
+    os.environ.get("AI_VISION_MODEL") or "qwen/qwen3.8-27b"
 ).strip()
 NUTRISCAN_FALLBACK_MODEL = (
     os.environ.get("AI_FALLBACK_MODEL") or "llama-3.1-8b-instant"
@@ -33,7 +33,7 @@ NUTRISCAN_VISION_FALLBACK_MODEL = (
     os.environ.get("AI_VISION_FALLBACK_MODEL") or ""
 ).strip()
 _DEFAULT_VISION_CHAIN = (
-    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3.8-27b",
 )
 _DEFAULT_TEXT_CHAIN = (
     "llama-3.3-70b-versatile",
@@ -113,6 +113,7 @@ class GeminiServiceError(Exception):
         retryable: bool = False,
         model_unavailable: bool = False,
         vision_unsupported: bool = False,
+        retry_after: float | None = None,
     ):
         super().__init__(message)
         self.message = message
@@ -120,6 +121,7 @@ class GeminiServiceError(Exception):
         self.retryable = retryable
         self.model_unavailable = model_unavailable
         self.vision_unsupported = vision_unsupported
+        self.retry_after = retry_after
 
 
 def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
@@ -400,7 +402,32 @@ def _is_model_unavailable_error(code: int, message: str) -> bool:
     return False
 
 
-def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServiceError:
+def _extract_retry_after(message: str, header_val: str | None) -> float | None:
+    if header_val:
+        try:
+            sec = float(header_val.strip())
+            if sec > 0:
+                return min(30.0, sec)
+        except ValueError:
+            pass
+    m_sec = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)\s*s\b", message, flags=re.IGNORECASE)
+    if m_sec:
+        try:
+            return min(30.0, float(m_sec.group(1)))
+        except ValueError:
+            pass
+    m_ms = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)\s*ms\b", message, flags=re.IGNORECASE)
+    if m_ms:
+        try:
+            return min(30.0, float(m_ms.group(1)) / 1000.0)
+        except ValueError:
+            pass
+    return None
+
+
+def _to_friendly_error(
+    code: int, status_str: str, message: str, retry_after_header: str | None = None
+) -> GeminiServiceError:
     if _is_transient_error(code, status_str, message):
         return GeminiServiceError(
             "Groq AI is temporarily busy. Please wait a few seconds and try again.",
@@ -412,6 +439,7 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
             "Groq API rate limit reached. Please wait a moment and try again, or check your Groq quota.",
             status_code=429,
             retryable=True,
+            retry_after=_extract_retry_after(message, retry_after_header),
         )
     if _is_vision_unsupported_error(code, message):
         return GeminiServiceError(
@@ -585,6 +613,7 @@ def _single_chat_completion_request(
         response = conn.getresponse()
         raw_bytes = response.read()
         status_code = response.status
+        retry_after_header = response.getheader("Retry-After")
         raw_text = raw_bytes.decode("utf-8", errors="replace")
     except (http.client.HTTPException, OSError, TimeoutError) as exc:
         _CONNECTION_POOL.discard(conn)
@@ -641,7 +670,7 @@ def _single_chat_completion_request(
 
     if status_code >= 400:
         code, status_str, message = _parse_error_payload(raw_text, status_code)
-        raise _to_friendly_error(code, status_str, message)
+        raise _to_friendly_error(code, status_str, message, retry_after_header)
 
     try:
         data = json.loads(raw_text)
@@ -706,14 +735,18 @@ def _single_gemini_interactions_request(
                 }
             )
 
+    gen_config: dict[str, Any] = {
+        "max_output_tokens": max(256, min(4096, int(max_completion_tokens))),
+    }
+    if "gemini-4" in model:
+        gen_config["thinking_level"] = "low"
+
     payload: dict[str, Any] = {
         "model": model,
         "system_instruction": system_prompt,
         "input": input_items,
         "store": False,
-        "generation_config": {
-            "max_output_tokens": max(256, min(4096, int(max_completion_tokens))),
-        },
+        "generation_config": gen_config,
         "response_format": {
             "type": "text",
             "mime_type": "application/json",
@@ -876,20 +909,31 @@ def _is_known_text_only_model(model: str) -> bool:
     low = (model or "").strip().lower()
     if not low:
         return False
-    if "vl" in low or "vision" in low or "maverick" in low or "scout" in low or "llava" in low or "pixtral" in low:
+    if (
+        "vl" in low
+        or "vision" in low
+        or "maverick" in low
+        or "scout" in low
+        or "llava" in low
+        or "pixtral" in low
+        or "qwen3.8" in low
+        or "qwen3.5" in low
+    ):
         return False
+    if any(tok in low for tok in ("whisper", "playai-tts", "orpheus", "prompt-guard", "llama-guard", "safeguard")):
+        return True
     return low.startswith(
         (
             "llama-3.",
             "llama3-",
             "llama-3-",
-            "qwen/",
+            "qwen/qwen3-32b",
+            "qwen-qwq",
             "openai/gpt-oss",
             "deepseek-",
             "mixtral-",
             "gemma2",
             "gemma-2",
-            "moonshotai/",
             "allam-",
         )
     )
@@ -901,7 +945,23 @@ def _is_likely_vision_model_id(model_id: str) -> bool:
         return False
     return any(
         tok in low
-        for tok in ("vision", "scout", "maverick", "llava", "pixtral", "gemma-3", "llama-4", "-vl", "vl-", "multimodal", "omni")
+        for tok in (
+            "qwen3.8",
+            "qwen3.5",
+            "kimi",
+            "vision",
+            "scout",
+            "maverick",
+            "llava",
+            "pixtral",
+            "gemma-3",
+            "gemma-4",
+            "llama-4",
+            "-vl",
+            "vl-",
+            "multimodal",
+            "omni",
+        )
     )
 
 
@@ -920,7 +980,8 @@ def _discover_groq_vision_models(
         if chat_endpoint_path.endswith("/chat/completions")
         else "/openai/v1/models"
     )
-    discovered: list[str] = []
+    likely_vision: list[str] = []
+    other_candidates: list[str] = []
     conn = _CONNECTION_POOL.acquire(host, port)
     try:
         conn.request(
@@ -944,17 +1005,22 @@ def _discover_groq_vision_models(
                         continue
                     mid = str(row.get("id") or "").strip()
                     if (
-                        mid
-                        and _is_likely_vision_model_id(mid)
-                        and not _is_model_no_vision(mid)
-                        and not _is_model_marked_unavailable(mid)
+                        not mid
+                        or _is_known_text_only_model(mid)
+                        or _is_model_no_vision(mid)
+                        or _is_model_marked_unavailable(mid)
                     ):
-                        discovered.append(mid)
+                        continue
+                    if _is_likely_vision_model_id(mid):
+                        likely_vision.append(mid)
+                    else:
+                        other_candidates.append(mid)
         else:
             _CONNECTION_POOL.discard(conn)
     except Exception:
         _CONNECTION_POOL.discard(conn)
 
+    discovered = likely_vision + other_candidates
     with _MODEL_STATE_LOCK:
         _DISCOVERED_VISION_MODELS[:] = discovered
         _DISCOVERED_VISION_EXPIRES_AT = time.monotonic() + 300.0
@@ -1151,23 +1217,21 @@ def generate_json_with_retry(
         except GeminiServiceError:
             pass
 
-    # If any candidate was rate-limited (429), pause briefly and retry top rate-limited candidate once
+    # If any candidate was rate-limited (429), pause briefly (respecting Retry-After up to 8s) and retry once
     if rate_limited_models:
-        time.sleep(1.2 + random.uniform(0.0, 0.25))
+        hint_wait = (
+            primary_real_error.retry_after
+            if (primary_real_error and primary_real_error.status_code == 429)
+            else None
+        )
+        wait_s = min(8.0, max(1.5, (hint_wait or 2.2) + 0.35))
+        time.sleep(wait_s)
         retry_res = _attempt_model(rate_limited_models[0], 1)
         if retry_res is not None:
             return retry_res
 
     chosen_error = primary_real_error or last_error
     if chosen_error is not None:
-        if has_image and (chosen_error.vision_unsupported or chosen_error.model_unavailable):
-            raise GeminiServiceError(
-                "Live photo vision is currently unavailable on your API provider. Add a brief dish description in the note field below your photo and tap Retry Scan, or use Describe Food / Packaged Barcode.",
-                status_code=503,
-                retryable=True,
-                model_unavailable=True,
-                vision_unsupported=chosen_error.vision_unsupported,
-            )
         raise chosen_error
     raise GeminiServiceError(
         "The free AI service could not complete this request right now.", status_code=500

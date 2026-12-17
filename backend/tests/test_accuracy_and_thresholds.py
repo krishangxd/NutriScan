@@ -499,17 +499,16 @@ class TestVisionFallbackAndErrorHandling(unittest.TestCase):
             gemini_client._is_model_unavailable_error(400, "'messages[1].content' : value must be a string")
         )
 
-        # Ensure known text-only models are excluded from image candidate lists
+        # Ensure multimodal Qwen 3.8 27B is prioritized while known text-only models are excluded
         default_img_candidates = gemini_client._build_model_candidates(True, "llama-3.3-70b-versatile")
-        self.assertEqual(
-            default_img_candidates,
-            ["meta-llama/llama-4-scout-17b-16e-instruct"],
-        )
-        with patch.dict(os.environ, {"AI_VISION_MODEL": "qwen/qwen3.8-27b"}, clear=False):
+        self.assertIn("qwen/qwen3.8-27b", default_img_candidates)
+        self.assertNotIn("llama-3.3-70b-versatile", default_img_candidates)
+
+        with patch.dict(os.environ, {"AI_VISION_MODEL": "qwen/qwen3-32b"}, clear=False):
             img_candidates = gemini_client._build_model_candidates(True, "llama-3.3-70b-versatile")
-        self.assertNotIn("qwen/qwen3.8-27b", img_candidates)
+        self.assertNotIn("qwen/qwen3-32b", img_candidates)
         self.assertNotIn("llama-3.3-70b-versatile", img_candidates)
-        self.assertIn("meta-llama/llama-4-scout-17b-16e-instruct", img_candidates)
+        self.assertIn("qwen/qwen3.8-27b", img_candidates)
 
         # Simulate first vision candidate returning 400 "messages[1].content must be a string"
         # and explicit fallback vision model succeeding
@@ -517,7 +516,7 @@ class TestVisionFallbackAndErrorHandling(unittest.TestCase):
 
         def fake_request(*, model, **_kwargs):
             seen_models.append(model)
-            if model == "meta-llama/llama-4-scout-17b-16e-instruct":
+            if model == "qwen/qwen3.8-27b":
                 raise gemini_client._to_friendly_error(
                     400, "INVALID_REQUEST_ERROR", "messages[1].content must be a string"
                 )
@@ -543,23 +542,16 @@ class TestVisionFallbackAndErrorHandling(unittest.TestCase):
                 )
 
         self.assertEqual(res, {"ok": True, "food": "apple"})
-        self.assertIn("meta-llama/llama-4-scout-17b-16e-instruct", seen_models)
+        self.assertIn("qwen/qwen3.8-27b", seen_models)
         self.assertIn("custom-vision-fallback", seen_models)
         # Recorded in _NO_VISION_MODELS, NOT _UNAVAILABLE_MODELS
-        self.assertTrue(
-            gemini_client._is_model_no_vision("meta-llama/llama-4-scout-17b-16e-instruct")
-        )
-        self.assertFalse(
-            gemini_client._is_model_marked_unavailable("meta-llama/llama-4-scout-17b-16e-instruct")
-        )
+        self.assertTrue(gemini_client._is_model_no_vision("qwen/qwen3.8-27b"))
+        self.assertFalse(gemini_client._is_model_marked_unavailable("qwen/qwen3.8-27b"))
         # Excluded on subsequent image calls, but still usable if explicitly passed for text
-        self.assertNotIn(
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-            gemini_client._build_model_candidates(True, ""),
-        )
+        self.assertNotIn("qwen/qwen3.8-27b", gemini_client._build_model_candidates(True, ""))
         self.assertIn(
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-            gemini_client._build_model_candidates(False, "meta-llama/llama-4-scout-17b-16e-instruct"),
+            "qwen/qwen3.8-27b",
+            gemini_client._build_model_candidates(False, "qwen/qwen3.8-27b"),
         )
         gemini_client._clear_model_state_caches()
 
