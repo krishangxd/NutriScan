@@ -23,6 +23,7 @@ import {
   type CompatibilityStatus,
   type ConsumptionStatus,
   type FoodCategory,
+  type HealthVerdict,
   type NutriCookingSession,
   type NutriFoodItem,
   type NutriNutritionProfile,
@@ -203,6 +204,31 @@ function mapScanAssessment(
     medicalGuidance: Array.isArray(data.medicalGuidance)
       ? data.medicalGuidance.map(String)
       : [],
+    healthVerdict:
+      data.healthVerdict === 'Healthy' ||
+      data.healthVerdict === 'Moderately Healthy' ||
+      data.healthVerdict === 'Unhealthy'
+        ? data.healthVerdict
+        : undefined,
+    healthScore:
+      typeof data.healthScore === 'number'
+        ? Number(data.healthScore)
+        : undefined,
+    healthSummary:
+      typeof data.healthSummary === 'string' ? data.healthSummary : undefined,
+    fssaiBasisLabel:
+      typeof data.fssaiBasisLabel === 'string'
+        ? data.fssaiBasisLabel
+        : undefined,
+    nutritionFactors: Array.isArray(data.nutritionFactors)
+      ? data.nutritionFactors.map(String)
+      : undefined,
+    fssaiIngredients: Array.isArray(data.fssaiIngredients)
+      ? data.fssaiIngredients.map(String)
+      : undefined,
+    fssaiComparisons: Array.isArray(data.fssaiComparisons)
+      ? data.fssaiComparisons.map(String)
+      : undefined,
     contextPurchaseDate: String(data.contextPurchaseDate || ''),
     contextOpeningDate: String(data.contextOpeningDate || ''),
     contextStorageConditions: String(data.contextStorageConditions || ''),
@@ -681,6 +707,13 @@ export async function saveScannedFoodAndAssessment(
     caloriesNote: string;
     keyNutrients?: string[];
     medicalGuidance?: string[];
+    healthVerdict?: HealthVerdict;
+    healthScore?: number;
+    healthSummary?: string;
+    fssaiBasisLabel?: string;
+    nutritionFactors?: string[];
+    fssaiIngredients?: string[];
+    fssaiComparisons?: string[];
     modelVersion: string;
   }
 ): Promise<{ foodItem: NutriFoodItem; scan: NutriScanAssessment }> {
@@ -738,8 +771,45 @@ export async function saveScannedFoodAndAssessment(
       'Store cleanly at appropriate temperature and check aroma before use.'
     ),
     caloriesNote: clampString(input.caloriesNote, 160, ''),
-    keyNutrients: clampStringList(input.keyNutrients ?? [], 16, 120),
+    keyNutrients: clampStringList(input.keyNutrients ?? [], 24, 140),
     medicalGuidance: clampStringList(input.medicalGuidance ?? [], 10, 240),
+    ...(input.healthVerdict
+      ? {
+          healthVerdict: input.healthVerdict,
+          healthScore: clampInt(input.healthScore ?? 70, 0, 100, 70),
+          healthSummary: clampString(input.healthSummary, 400, ''),
+        }
+      : {}),
+    ...(input.fssaiBasisLabel
+      ? { fssaiBasisLabel: clampString(input.fssaiBasisLabel, 24, 'per 100g') }
+      : {}),
+    ...(input.nutritionFactors && input.nutritionFactors.length > 0
+      ? {
+          nutritionFactors: clampStringList(
+            input.nutritionFactors,
+            12,
+            240
+          ),
+        }
+      : {}),
+    ...(input.fssaiIngredients && input.fssaiIngredients.length > 0
+      ? {
+          fssaiIngredients: clampStringList(
+            input.fssaiIngredients,
+            12,
+            220
+          ),
+        }
+      : {}),
+    ...(input.fssaiComparisons && input.fssaiComparisons.length > 0
+      ? {
+          fssaiComparisons: clampStringList(
+            input.fssaiComparisons,
+            10,
+            260
+          ),
+        }
+      : {}),
     contextPurchaseDate: cleanPurchase,
     contextOpeningDate: cleanOpening,
     contextStorageConditions: cleanConditions,

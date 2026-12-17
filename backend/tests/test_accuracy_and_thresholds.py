@@ -298,5 +298,191 @@ class TestBarcodeAndRecipeCalibration(unittest.TestCase):
         self.assertAlmostEqual(totals["proteinGrams"], 48.6, places=1)
 
 
+class TestFssaiStandardsAndHealthEvaluation(unittest.TestCase):
+    def test_unhealthy_spread_verdict_and_fssai_quid_ingredients(self):
+        from backend.services.fssai_standards import evaluate_health_and_fssai
+
+        res = evaluate_health_and_fssai(
+            {
+                "calories": 539,
+                "proteinGrams": 6.3,
+                "carbsGrams": 57.5,
+                "sugarGrams": 56.3,
+                "fatGrams": 30.9,
+                "saturatedFatGrams": 10.6,
+                "fiberGrams": 3.4,
+                "sodiumMg": 43,
+            },
+            food_name="Nutella Hazelnut Spread",
+            category="pantry",
+            nova_group=4,
+            ingredients_text="Sugar, Palm Oil, Hazelnuts 13%, Skimmed Milk Powder 8.7%, Fat-Reduced Cocoa 7.4%, Emulsifier: Lecithins (Soya), Vanillin",
+        )
+        health = res["healthEvaluation"]
+        self.assertEqual(health["verdict"], "Unhealthy")
+        self.assertLess(health["score"], 45)
+        neg_names = [f["factor"] for f in health["negativeFactors"]]
+        self.assertIn("Excess Sugar", neg_names)
+        self.assertIn("Very High Saturated Fat", neg_names)
+        self.assertIn("Ultra-Processed (NOVA 4)", neg_names)
+
+        comp = {it["nutrient"]: it for it in res["fssaiComparison"]["items"]}
+        self.assertEqual(res["fssaiComparison"]["basisLabel"], "per 100g")
+        self.assertEqual(comp["sugarGrams"]["status"], "more")
+        self.assertEqual(comp["sugarGrams"]["assessment"], "high_concern")
+        self.assertEqual(comp["saturatedFatGrams"]["status"], "more")
+        self.assertEqual(comp["sodiumMg"]["status"], "less")
+        self.assertEqual(comp["sodiumMg"]["assessment"], "beneficial")
+
+        ings = res["fssaiIngredients"]
+        self.assertGreaterEqual(len(ings), 5)
+        # Sugar should lead or remain top weighted, and Hazelnuts 13% must be preserved
+        hazelnuts = next((x for x in ings if "hazelnut" in x["name"].lower()), None)
+        self.assertIsNotNone(hazelnuts)
+        self.assertEqual(hazelnuts["avgPercent"], 13.0)
+        self.assertTrue(
+            all(ings[i]["avgPercent"] >= ings[i + 1]["avgPercent"] for i in range(len(ings) - 1)),
+            f"Ingredients not in FSSAI descending order: {ings}",
+        )
+
+    def test_healthy_whole_meal_verdict_and_beverage_standards(self):
+        from backend.services.fssai_standards import evaluate_health_and_fssai
+
+        healthy_res = evaluate_health_and_fssai(
+            {
+                "calories": 145,
+                "proteinGrams": 18.5,
+                "carbsGrams": 9.0,
+                "sugarGrams": 2.0,
+                "fatGrams": 3.5,
+                "saturatedFatGrams": 0.9,
+                "fiberGrams": 3.5,
+                "sodiumMg": 95,
+            },
+            food_name="Grilled Chicken & Broccoli Bowl",
+            category="protein",
+            nova_group=1,
+            raw_ingredients=[
+                {"name": "Chicken Breast", "avgPercent": 58, "avgGramsPer100g": 58, "role": "Lean protein"},
+                {"name": "Broccoli Florets", "avgPercent": 38, "avgGramsPer100g": 38, "role": "Vegetable"},
+                {"name": "Olive Oil & Herbs", "avgPercent": 4, "avgGramsPer100g": 4, "role": "Seasoning"},
+            ],
+        )
+        self.assertEqual(healthy_res["healthEvaluation"]["verdict"], "Healthy")
+        self.assertGreaterEqual(healthy_res["healthEvaluation"]["score"], 75)
+        comp = {it["nutrient"]: it for it in healthy_res["fssaiComparison"]["items"]}
+        self.assertEqual(comp["proteinGrams"]["status"], "more")
+        self.assertEqual(comp["proteinGrams"]["assessment"], "beneficial")
+        self.assertEqual(comp["sugarGrams"]["status"], "less")
+        self.assertEqual(comp["sugarGrams"]["assessment"], "beneficial")
+
+        soda_res = evaluate_health_and_fssai(
+            {
+                "calories": 42,
+                "proteinGrams": 0.0,
+                "carbsGrams": 10.6,
+                "sugarGrams": 10.6,
+                "fatGrams": 0.0,
+                "saturatedFatGrams": 0.0,
+                "fiberGrams": 0.0,
+                "sodiumMg": 15,
+            },
+            food_name="Cola Soft Drink",
+            category="beverage",
+            nova_group=4,
+        )
+        self.assertEqual(soda_res["fssaiComparison"]["basisLabel"], "per 100ml")
+        soda_comp = {it["nutrient"]: it for it in soda_res["fssaiComparison"]["items"]}
+        self.assertEqual(soda_comp["sugarGrams"]["status"], "more")
+        self.assertEqual(soda_res["healthEvaluation"]["verdict"], "Unhealthy")
+
+    def test_classify_food_recovers_missing_macros_and_items(self):
+        from unittest.mock import patch
+        from backend.services.food_intelligence import classify_food
+
+        calls = [
+            {
+                "isFoodDetected": True,
+                "detectedName": "Boiled Eggs with Steamed Broccoli and Toast",
+                "detectedCategory": "prepared",
+                "alternativeCandidates": ["Breakfast plate"],
+                "classificationConfidence": 92,
+                "suggestedStorageLocation": "Fridge",
+                "suggestedQuantityAmount": "1",
+                "suggestedQuantityUnit": "serving",
+                "clarifyingQuestions": [],
+                "visibleConditionSummary": "User description",
+                "abnormalities": [],
+                "hasConcerningVisualCues": False,
+                "estimatedIngredients": [
+                    {"name": "Broccoli", "avgPercent": 40, "avgGramsPer100g": 40, "role": "vegetable"},
+                    {"name": "Egg", "avgPercent": 35, "avgGramsPer100g": 35, "role": "protein"},
+                    {"name": "Whole Wheat Toast", "avgPercent": 25, "avgGramsPer100g": 25, "role": "grain"},
+                ],
+                # Simulate initial LLM skipping detectedItems & nutrientsPer100g
+            },
+            {
+                "detectedItems": [
+                    {
+                        "name": "Boiled Eggs",
+                        "category": "protein",
+                        "estimatedPortion": "2 large (100g)",
+                        "quantityAmount": 2,
+                        "quantityUnit": "egg",
+                        "suggestedStorageLocation": "Fridge",
+                        "calories": 155,
+                        "proteinGrams": 12.6,
+                        "carbsGrams": 1.1,
+                        "fatGrams": 10.6,
+                        "fiberGrams": 0.0,
+                        "sugarGrams": 1.1,
+                        "sodiumMg": 124,
+                        "confidence": 94,
+                        "visibleCues": "Described boiled eggs",
+                    },
+                    {
+                        "name": "Steamed Broccoli",
+                        "category": "produce",
+                        "estimatedPortion": "1 cup (91g)",
+                        "quantityAmount": 1,
+                        "quantityUnit": "cup",
+                        "suggestedStorageLocation": "Fridge",
+                        "calories": 31,
+                        "proteinGrams": 2.5,
+                        "carbsGrams": 6.0,
+                        "fatGrams": 0.3,
+                        "fiberGrams": 2.4,
+                        "sugarGrams": 1.5,
+                        "sodiumMg": 30,
+                        "confidence": 94,
+                        "visibleCues": "Described steamed broccoli",
+                    },
+                ],
+                "nutrientsPer100g": {
+                    "calories": 135,
+                    "proteinGrams": 10.2,
+                    "carbsGrams": 8.4,
+                    "fatGrams": 6.1,
+                    "saturatedFatGrams": 1.8,
+                    "fiberGrams": 2.3,
+                    "sugarGrams": 1.5,
+                    "sodiumMg": 140,
+                },
+            },
+        ]
+
+        with patch(
+            "backend.services.food_intelligence.generate_json_with_retry",
+            side_effect=calls,
+        ) as mocked_call:
+            out = classify_food(hint="2 boiled eggs, 1 cup steamed broccoli")
+
+        self.assertEqual(mocked_call.call_count, 2)
+        self.assertEqual(len(out["detectedItems"]), 2)
+        self.assertGreater(out["mealTotals"]["calories"], 150)
+        self.assertEqual(out["nutrientsPer100g"]["calories"], 135)
+        self.assertEqual(out["healthEvaluation"]["verdict"], "Healthy")
+
+
 if __name__ == "__main__":
     unittest.main()

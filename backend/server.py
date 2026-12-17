@@ -602,7 +602,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             )
 
         cache_key = _hash_key(
-            "identify_v2",
+            "identify_v4",
             mime_type if has_image else "text",
             image_base64 if has_image else "",
             hint.lower() if has_hint else "",
@@ -644,7 +644,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         if raw_barcode is not None and str(raw_barcode).strip():
             barcode = clean_barcode(raw_barcode)
             cache_key = _hash_key(
-                "barcode",
+                "barcode_v2",
                 barcode,
                 json.dumps(conditions or [], sort_keys=True),
                 json.dumps(thresholds or {}, sort_keys=True),
@@ -676,7 +676,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             and mime_type in ALLOWED_MIME_TYPES
         ):
             cache_key = _hash_key(
-                "barcode-img",
+                "barcode-img-v2",
                 mime_type,
                 image_base64,
                 json.dumps(conditions or [], sort_keys=True),
@@ -771,8 +771,17 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             else None
         )
 
+        raw_100g = body.get("nutrientsPer100g")
+        precomputed_100g = raw_100g if isinstance(raw_100g, dict) else None
+        raw_est_ing = body.get("estimatedIngredients")
+        precomputed_ingredients = (
+            [it for it in raw_est_ing[:10] if isinstance(it, dict)]
+            if isinstance(raw_est_ing, list)
+            else None
+        )
+
         cache_key = _hash_key(
-            "analyze_v2",
+            "analyze_v3",
             food_name.lower(),
             category.lower(),
             int(round(conf_num)),
@@ -780,6 +789,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             json.dumps(user_ctx, sort_keys=True),
             json.dumps(thresholds or {}, sort_keys=True),
             json.dumps(detected_items or [], sort_keys=True),
+            json.dumps(precomputed_100g or {}, sort_keys=True),
             json.dumps(visual_inspection, sort_keys=True) if visual_inspection else (image_base64 or ""),
         )
         cached = _RESPONSE_CACHE.get(cache_key)
@@ -802,6 +812,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 visual_inspection=visual_inspection,
                 thresholds=thresholds,
                 detected_items=detected_items,
+                precomputed_nutrients_100g=precomputed_100g,
+                precomputed_ingredients=precomputed_ingredients,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=600.0)
             return res

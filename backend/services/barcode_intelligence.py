@@ -37,6 +37,7 @@ from backend.services.food_intelligence import (
     normalize_category,
     reconcile_macro_calories,
 )
+from backend.services.fssai_standards import evaluate_health_and_fssai
 
 BARCODE_RE = re.compile(r"^\d{6,14}$")
 OPEN_FOOD_FACTS_FIELDS = ",".join(
@@ -612,6 +613,14 @@ def _normalize_open_food_facts_product(
     for alert in threshold_alerts[:2]:
         key_nutrients.append(f"Threshold: {alert['detail']}")
 
+    fssai_bundle = evaluate_health_and_fssai(
+        per_100g,
+        food_name=product_name,
+        category=category,
+        nova_group=nova_group,
+        ingredients_text=ingredients_text,
+    )
+
     return {
         "barcode": str(product.get("code") or cleaned_code),
         "productName": product_name,
@@ -643,6 +652,9 @@ def _normalize_open_food_facts_product(
         "keyNutrients": key_nutrients,
         "medicalGuidance": medical_guidance,
         "thresholdAlerts": threshold_alerts,
+        "healthEvaluation": fssai_bundle["healthEvaluation"],
+        "fssaiComparison": fssai_bundle["fssaiComparison"],
+        "fssaiIngredients": fssai_bundle["fssaiIngredients"],
         "source": source_label,
     }
 
@@ -734,6 +746,9 @@ def _normalize_upcitemdb_product(
         "keyNutrients": ["Product identified via barcode catalog (nutrition table not yet uploaded to Open Food Facts)"],
         "medicalGuidance": medical_guidance,
         "thresholdAlerts": [],
+        "healthEvaluation": None,
+        "fssaiComparison": None,
+        "fssaiIngredients": [],
         "source": "UPCitemdb",
     }
 

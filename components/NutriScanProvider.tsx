@@ -58,6 +58,7 @@ import type {
   CompatibilityStatus,
   ConsumptionStatus,
   FoodCategory,
+  HealthVerdict,
   NutriCookingSession,
   NutriFoodItem,
   NutriNutritionProfile,
@@ -141,6 +142,13 @@ interface NutriScanContextValue {
     caloriesNote: string;
     keyNutrients?: string[];
     medicalGuidance?: string[];
+    healthVerdict?: HealthVerdict;
+    healthScore?: number;
+    healthSummary?: string;
+    fssaiBasisLabel?: string;
+    nutritionFactors?: string[];
+    fssaiIngredients?: string[];
+    fssaiComparisons?: string[];
     modelVersion: string;
   }) => Promise<{ foodItem: NutriFoodItem; scan: NutriScanAssessment }>;
   editFoodItem: (
@@ -591,6 +599,13 @@ export function NutriScanProvider({ children }: { children: React.ReactNode }) {
       caloriesNote: string;
       keyNutrients?: string[];
       medicalGuidance?: string[];
+      healthVerdict?: HealthVerdict;
+      healthScore?: number;
+      healthSummary?: string;
+      fssaiBasisLabel?: string;
+      nutritionFactors?: string[];
+      fssaiIngredients?: string[];
+      fssaiComparisons?: string[];
       modelVersion: string;
     }) => {
       if (!firebaseUser) throw new Error('Please sign in first.');

@@ -131,6 +131,8 @@ service cloud.firestore {
           'suitabilityStatus', 'confidenceScore', 'uncertaintyLevel', 'uncertaintyNote',
           'canDetermine', 'cannotDetermine', 'storageRecommendation', 'caloriesNote',
           'keyNutrients', 'medicalGuidance',
+          'healthVerdict', 'healthScore', 'healthSummary', 'fssaiBasisLabel',
+          'nutritionFactors', 'fssaiIngredients', 'fssaiComparisons',
           'contextPurchaseDate', 'contextOpeningDate', 'contextStorageConditions',
           'modelVersion', 'createdAt'
         ])
@@ -154,8 +156,15 @@ service cloud.firestore {
         && isStringListBounded(data.cannotDetermine, 6)
         && isStringBounded(data.storageRecommendation, 1, 500)
         && isStringBounded(data.caloriesNote, 0, 160)
-        && isStringListBounded(data.keyNutrients, 16)
+        && isStringListBounded(data.keyNutrients, 24)
         && isStringListBounded(data.medicalGuidance, 10)
+        && (!('healthVerdict' in data) || data.healthVerdict in ['Healthy', 'Moderately Healthy', 'Unhealthy'])
+        && (!('healthScore' in data) || (data.healthScore is int && data.healthScore >= 0 && data.healthScore <= 100))
+        && (!('healthSummary' in data) || isStringBounded(data.healthSummary, 0, 400))
+        && (!('fssaiBasisLabel' in data) || isStringBounded(data.fssaiBasisLabel, 0, 24))
+        && (!('nutritionFactors' in data) || isStringListBounded(data.nutritionFactors, 12))
+        && (!('fssaiIngredients' in data) || isStringListBounded(data.fssaiIngredients, 12))
+        && (!('fssaiComparisons' in data) || isStringListBounded(data.fssaiComparisons, 10))
         && isStringBounded(data.contextPurchaseDate, 0, 32)
         && isStringBounded(data.contextOpeningDate, 0, 32)
         && isStringBounded(data.contextStorageConditions, 0, 240)

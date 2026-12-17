@@ -23,19 +23,29 @@ from urllib.parse import urlparse
 DEFAULT_AI_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
 NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "llama-3.3-70b-versatile").strip()
 NUTRISCAN_VISION_MODEL = (
-    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-scout-17b-16e-instruct"
+    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-maverick-17b-128e-instruct"
 ).strip()
 NUTRISCAN_FALLBACK_MODEL = (
     os.environ.get("AI_FALLBACK_MODEL") or "llama-3.1-8b-instant"
 ).strip()
 NUTRISCAN_VISION_FALLBACK_MODEL = (
     os.environ.get("AI_VISION_FALLBACK_MODEL")
-    or "meta-llama/llama-4-maverick-17b-128e-instruct"
+    or "meta-llama/llama-4-scout-17b-16e-instruct"
 ).strip()
 _DEFAULT_VISION_CHAIN = (
-    "meta-llama/llama-4-scout-17b-16e-instruct",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
     "qwen/qwen3.8-27b",
+)
+_DEFAULT_TEXT_CHAIN = (
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3-32b",
+    "llama-3.1-8b-instant",
+)
+_FREE_GEMINI_MODELS = (
+    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
 )
 USER_AGENT = "NutriScan-Python/1.0 (Groq-OpenAI-Compatible)"
 POOL_MAX_SIZE = max(16, min(512, int(os.environ.get("PYTHON_MAX_CONCURRENCY", "128"))))
@@ -167,6 +177,10 @@ def _resolve_api_key_raw() -> str:
     return ""
 
 
+def _is_google_gemini_key(api_key: str) -> bool:
+    return api_key.startswith("AIza")
+
+
 def is_ai_key_configured() -> bool:
     return bool(_resolve_api_key_raw())
 
@@ -175,7 +189,7 @@ def _get_api_key() -> str:
     api_key = _resolve_api_key_raw()
     if not api_key:
         raise GeminiServiceError(
-            "Groq API key is not configured (or only an old APInex key is set). Please add GROQ_API_KEY in Settings > Secrets or Render/Vercel Environment Variables.",
+            "Free AI API key is not configured yet. Set GROQ_API_KEY (or a free-tier GEMINI_API_KEY) in Settings > Secrets.",
             status_code=500,
             retryable=False,
         )
@@ -615,6 +629,89 @@ def _single_chat_completion_request(
     return joined
 
 
+def _single_gemini_generate_content_request(
+    *,
+    model: str,
+    system_prompt: str,
+    parts: list[dict[str, Any]],
+    api_key: str,
+    max_completion_tokens: int = 2048,
+) -> str:
+    """Free-tier Google Gemini REST fallback (strictly gemini-4-hydrogen / gemini-3.5-flash-lite)."""
+    gemini_parts: list[dict[str, Any]] = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        if p.get("text"):
+            gemini_parts.append({"text": str(p["text"])})
+        elif isinstance(p.get("inlineData"), dict) and p["inlineData"].get("data"):
+            gemini_parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": str(p["inlineData"].get("mimeType") or "image/jpeg"),
+                        "data": str(p["inlineData"]["data"]),
+                    }
+                }
+            )
+
+    payload: dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": gemini_parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": max(256, min(4096, int(max_completion_tokens))),
+            "responseMimeType": "application/json",
+        },
+    }
+    body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    host = "generativelanguage.googleapis.com"
+    endpoint_path = f"/v1beta/models/{model}:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "x-goog-api-key": api_key,
+        "User-Agent": USER_AGENT,
+        "Connection": "keep-alive",
+    }
+
+    conn = _CONNECTION_POOL.acquire(host, 443)
+    try:
+        conn.request("POST", endpoint_path, body=body_bytes, headers=headers)
+        response = conn.getresponse()
+        raw_bytes = response.read()
+        status_code = response.status
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+    except (http.client.HTTPException, OSError, TimeoutError) as exc:
+        _CONNECTION_POOL.discard(conn)
+        raise GeminiServiceError(str(exc) or "Network error reaching Gemini API.", 503, True)
+    else:
+        if status_code >= 500:
+            _CONNECTION_POOL.discard(conn)
+        else:
+            _CONNECTION_POOL.release(host, 443, conn)
+
+    if status_code >= 400:
+        code, status_str, message = _parse_error_payload(raw_text, status_code)
+        raise _to_friendly_error(code, status_str, message)
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise GeminiServiceError(f"Malformed JSON from Gemini API: {exc}", 502, True)
+
+    candidates = data.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        content = candidates[0].get("content") if isinstance(candidates[0], dict) else None
+        out_parts = content.get("parts") if isinstance(content, dict) else None
+        if isinstance(out_parts, list):
+            texts = [str(p.get("text", "")) for p in out_parts if isinstance(p, dict) and p.get("text")]
+            joined = "".join(texts).strip()
+            if joined:
+                return joined
+
+    raise GeminiServiceError("Free AI model returned no output. Please try again.", 502, True)
+
+
 def _build_model_candidates(has_image: bool, requested_model: str) -> list[str]:
     ordered: list[str] = []
 
@@ -638,6 +735,8 @@ def _build_model_candidates(has_image: bool, requested_model: str) -> list[str]:
             )
         )
         _add(_pick_groq_model("AI_FALLBACK_MODEL", "llama-3.1-8b-instant"))
+        for default_tm in _DEFAULT_TEXT_CHAIN:
+            _add(default_tm)
 
     # Prefer models not recently marked unavailable; keep unavailable ones at the tail as last resort
     healthy = [m for m in ordered if not _is_model_marked_unavailable(m)]
@@ -653,16 +752,11 @@ def generate_json_with_retry(
     max_completion_tokens: int = 2048,
 ) -> Any:
     """
-    Calls Groq OpenAI-compatible /chat/completions at https://api.groq.com/openai/v1/chat/completions
-    with automatic vision-model routing for image scans, strict JSON schema instructions,
-    fast dead-model skipping, and fallback model switching.
+    Calls free-tier Groq (Llama 4 Maverick / Scout, Llama 3.3 70B, GPT-OSS 120B, Qwen3 32B)
+    or free-tier Google Gemini (gemini-4-hydrogen / gemini-3.5-flash-lite) when an AIza key is used,
+    with strict JSON schema enforcement and instant dead/rate-limited model fallback.
     """
     api_key = _get_api_key()
-    _, host, port, endpoint_path = _validate_base_url(get_ai_base_url())
-
-    has_image, user_content = _convert_parts_to_openai_content(parts)
-    candidate_models = _build_model_candidates(has_image, model)
-
     normalized_schema = _normalize_schema(response_schema)
     schema_json = json.dumps(normalized_schema, separators=(",", ":"))
     system_prompt = (
@@ -670,6 +764,35 @@ def generate_json_with_retry(
         "Respond with ONLY a single valid JSON object (no markdown fences, no commentary, no reasoning text) "
         f"strictly conforming to this JSON Schema: {schema_json}"
     )
+
+    if _is_google_gemini_key(api_key):
+        last_gem_err: GeminiServiceError | None = None
+        for gem_model in _FREE_GEMINI_MODELS:
+            try:
+                text = _single_gemini_generate_content_request(
+                    model=gem_model,
+                    system_prompt=system_prompt,
+                    parts=parts,
+                    api_key=api_key,
+                    max_completion_tokens=max_completion_tokens,
+                )
+                return _parse_json_object(text)
+            except json.JSONDecodeError:
+                last_gem_err = GeminiServiceError(
+                    "Free Gemini model returned invalid structured data. Please retry.",
+                    status_code=502,
+                    retryable=True,
+                )
+            except GeminiServiceError as err:
+                last_gem_err = err
+                if not err.retryable and not err.model_unavailable:
+                    raise
+        if last_gem_err is not None:
+            raise last_gem_err
+
+    _, host, port, endpoint_path = _validate_base_url(get_ai_base_url())
+    has_image, user_content = _convert_parts_to_openai_content(parts)
+    candidate_models = _build_model_candidates(has_image, model)
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
@@ -718,8 +841,24 @@ def generate_json_with_retry(
                 if not err.retryable:
                     raise
 
+    # Optional cross-provider failover if a free Google GEMINI_API_KEY is also configured alongside GROQ_API_KEY
+    gemini_fallback_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if gemini_fallback_key and _is_google_gemini_key(gemini_fallback_key):
+        for gem_model in _FREE_GEMINI_MODELS:
+            try:
+                text = _single_gemini_generate_content_request(
+                    model=gem_model,
+                    system_prompt=system_prompt,
+                    parts=parts,
+                    api_key=gemini_fallback_key,
+                    max_completion_tokens=max_completion_tokens,
+                )
+                return _parse_json_object(text)
+            except (GeminiServiceError, json.JSONDecodeError):
+                continue
+
     if last_error is not None:
         raise last_error
     raise GeminiServiceError(
-        "The Groq AI service could not complete this request right now.", status_code=500
+        "The free AI service could not complete this request right now.", status_code=500
     )

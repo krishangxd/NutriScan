@@ -19,11 +19,19 @@ import {
   Upload,
 } from 'lucide-react';
 import { useNutriScan } from '@/components/NutriScanProvider';
+import {
+  FssaiComparisonCard,
+  FssaiIngredientsCard,
+  HealthVerdictCard,
+} from '@/components/HealthFssaiSections';
 import { postAiJson } from '@/src/lib/api-client';
 import { normalizeThresholds } from '@/src/lib/nutrition-thresholds';
 import {
   formatCategoryLabel,
+  serializeFssaiComparisons,
+  serializeFssaiIngredients,
   serializeMedicalGuidance,
+  serializeNutritionFactors,
   type BarcodeProductInfo,
   type MedicalVerdict,
 } from '@/src/lib/types';
@@ -764,6 +772,31 @@ export function BarcodeScannerPanel() {
         caloriesNote: product.caloriesNote,
         keyNutrients: product.keyNutrients,
         medicalGuidance: serializeMedicalGuidance(product.medicalGuidance),
+        ...(product.healthEvaluation
+          ? {
+              healthVerdict: product.healthEvaluation.verdict,
+              healthScore: product.healthEvaluation.score,
+              healthSummary: product.healthEvaluation.summary,
+              nutritionFactors: serializeNutritionFactors(
+                product.healthEvaluation
+              ),
+            }
+          : {}),
+        ...(product.fssaiComparison
+          ? {
+              fssaiBasisLabel: product.fssaiComparison.basisLabel,
+              fssaiComparisons: serializeFssaiComparisons(
+                product.fssaiComparison
+              ),
+            }
+          : {}),
+        ...(product.fssaiIngredients && product.fssaiIngredients.length > 0
+          ? {
+              fssaiIngredients: serializeFssaiIngredients(
+                product.fssaiIngredients
+              ),
+            }
+          : {}),
         modelVersion: 'open-food-facts+groq',
       });
 
@@ -1054,6 +1087,10 @@ export function BarcodeScannerPanel() {
               </p>
             </div>
 
+            {product.healthEvaluation ? (
+              <HealthVerdictCard evaluation={product.healthEvaluation} compact />
+            ) : null}
+
             {/* Allergens Alert */}
             {product.allergens.length > 0 || product.traces.length > 0 ? (
               <div className="p-4 rounded-2xl bg-warning/10 border border-warning/30 space-y-1.5 text-xs">
@@ -1244,6 +1281,21 @@ export function BarcodeScannerPanel() {
                   </div>
                 </div>
               </div>
+            ) : null}
+
+            {product.fssaiComparison ? (
+              <FssaiComparisonCard
+                comparison={product.fssaiComparison}
+                compact
+              />
+            ) : null}
+
+            {product.fssaiIngredients && product.fssaiIngredients.length > 0 ? (
+              <FssaiIngredientsCard
+                ingredients={product.fssaiIngredients}
+                basisLabel={product.fssaiComparison?.basisLabel || 'per 100g'}
+                compact
+              />
             ) : null}
 
             {/* Ingredients & Additives */}

@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { FoodImage } from '@/components/FoodImage';
+import {
+  FssaiComparisonCard,
+  FssaiIngredientsCard,
+  HealthVerdictCard,
+} from '@/components/HealthFssaiSections';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
 import { normalizeThresholds } from '@/src/lib/nutrition-thresholds';
@@ -38,7 +43,11 @@ import {
   formatCategoryLabel,
   formatRelativeDate,
   formatSuitabilityLabel,
+  parseFssaiComparisons,
+  parseFssaiIngredients,
   parseMedicalGuidance,
+  parseNutritionFactors,
+  type HealthEvaluation,
   type MedicalConditionGuidance,
   type NutriFoodItem,
   type NutriScanAssessment,
@@ -168,6 +177,35 @@ function AnalysisContent() {
     return merged;
   }, [scan, extraGuidance]);
 
+  const savedHealthEvaluation = useMemo<HealthEvaluation | null>(() => {
+    if (!scan?.healthVerdict) return null;
+    const factors = parseNutritionFactors(scan.nutritionFactors || []);
+    return {
+      verdict: scan.healthVerdict,
+      score: scan.healthScore ?? 70,
+      summary: scan.healthSummary || '',
+      positiveFactors: factors.filter((f) => f.polarity === '+'),
+      negativeFactors: factors.filter((f) => f.polarity === '-'),
+    };
+  }, [scan]);
+
+  const savedFssaiComparison = useMemo(
+    () =>
+      scan?.fssaiComparisons
+        ? parseFssaiComparisons(
+            scan.fssaiComparisons,
+            scan.fssaiBasisLabel || 'per 100g'
+          )
+        : null,
+    [scan]
+  );
+
+  const savedFssaiIngredients = useMemo(
+    () =>
+      scan?.fssaiIngredients ? parseFssaiIngredients(scan.fssaiIngredients) : [],
+    [scan]
+  );
+
   const handleCopyStorage = async () => {
     if (!scan) return;
     try {
@@ -181,6 +219,26 @@ function AnalysisContent() {
 
   const handleCopySummary = async () => {
     if (!scan) return;
+    const healthText = savedHealthEvaluation
+      ? `Health Verdict: ${savedHealthEvaluation.verdict} (${savedHealthEvaluation.score}/100) — ${savedHealthEvaluation.summary}`
+      : '';
+    const fssaiText = savedFssaiComparison
+      ? `FSSAI Nutrient Standards (${savedFssaiComparison.basisLabel}):\n${savedFssaiComparison.items
+          .map(
+            (it) =>
+              `- ${it.label}: ${it.actual}${it.unit} (${it.deltaText})`
+          )
+          .join('\n')}`
+      : '';
+    const ingredientsText =
+      savedFssaiIngredients.length > 0
+        ? `Estimated Ingredients (FSSAI avg):\n${savedFssaiIngredients
+            .map(
+              (ing, idx) =>
+                `${idx + 1}. ${ing.name}: ~${ing.avgPercent.toFixed(1)}% (${ing.avgGramsPer100g.toFixed(1)}g)`
+            )
+            .join('\n')}`
+        : '';
     const nutrientsText =
       scan.keyNutrients.length > 0
         ? `Approximate Nutrients:\n- ${scan.keyNutrients.join('\n- ')}`
@@ -196,8 +254,11 @@ function AnalysisContent() {
 
     const fullText = [
       `NutriScan Report: ${scan.detectedName}`,
+      healthText,
       `Freshness Estimate: ${scan.estimatedFreshness} (${scan.confidenceScore}% confidence)`,
       `Visible Condition: ${scan.visibleCondition}`,
+      fssaiText,
+      ingredientsText,
       nutrientsText,
       medicalText,
       `Storage Tip: ${scan.storageRecommendation}`,
@@ -537,8 +598,23 @@ function AnalysisContent() {
             </div>
           </div>
 
-          {/* Right Column: Suitability, Medical Condition Checks & 3-Way Separation */}
+          {/* Right Column: Health Verdict, FSSAI Per-100g, Suitability & Medical Guidance */}
           <div className="lg:col-span-7 space-y-4 min-w-0">
+            {savedHealthEvaluation ? (
+              <HealthVerdictCard evaluation={savedHealthEvaluation} />
+            ) : null}
+
+            {savedFssaiComparison ? (
+              <FssaiComparisonCard comparison={savedFssaiComparison} />
+            ) : null}
+
+            {savedFssaiIngredients.length > 0 ? (
+              <FssaiIngredientsCard
+                ingredients={savedFssaiIngredients}
+                basisLabel={scan.fssaiBasisLabel || 'per 100g'}
+              />
+            ) : null}
+
             <div className={`p-4 rounded-2xl border ${suitabilityBanner.bg} print-avoid-break`}>
               <p className="font-semibold text-sm">{suitabilityBanner.label}</p>
               <p className="text-xs mt-1 opacity-90 leading-relaxed">

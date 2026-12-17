@@ -94,6 +94,62 @@ export interface FoodNutrientEstimate {
   vitaminsAndMinerals: string[];
 }
 
+export type HealthVerdict = 'Healthy' | 'Moderately Healthy' | 'Unhealthy';
+
+export interface HealthFactorItem {
+  polarity: '+' | '-';
+  factor: string;
+  detail: string;
+}
+
+export interface HealthEvaluation {
+  verdict: HealthVerdict;
+  score: number;
+  summary: string;
+  positiveFactors: HealthFactorItem[];
+  negativeFactors: HealthFactorItem[];
+}
+
+export type FssaiNutrientStatus = 'more' | 'less' | 'within';
+
+export type FssaiNutrientAssessment =
+  | 'beneficial'
+  | 'optimal'
+  | 'neutral'
+  | 'caution'
+  | 'high_concern'
+  | 'low_concern';
+
+export interface FssaiNutrientComparisonItem {
+  nutrient: string;
+  label: string;
+  actual: number;
+  unit: string;
+  standardLabel: string;
+  standardMin: number;
+  standardMax: number;
+  status: FssaiNutrientStatus;
+  assessment: FssaiNutrientAssessment;
+  deltaText: string;
+}
+
+export interface FssaiComparison {
+  basisLabel: string;
+  items: FssaiNutrientComparisonItem[];
+  moreCount: number;
+  lessCount: number;
+  concernExcessCount: number;
+  concernDeficientCount: number;
+}
+
+export interface FssaiIngredientEstimate {
+  name: string;
+  avgPercent: number;
+  avgGramsPer100g: number;
+  sourceNote?: string;
+  role?: string;
+}
+
 // 1. User Account Document (/users/{userId})
 export interface NutriUserAccount {
   uid: string;
@@ -162,6 +218,13 @@ export interface NutriScanAssessment {
   caloriesNote: string;
   keyNutrients: string[];
   medicalGuidance: string[];
+  healthVerdict?: HealthVerdict;
+  healthScore?: number;
+  healthSummary?: string;
+  fssaiBasisLabel?: string;
+  nutritionFactors?: string[];
+  fssaiIngredients?: string[];
+  fssaiComparisons?: string[];
   contextPurchaseDate: string;
   contextOpeningDate: string;
   contextStorageConditions: string;
@@ -294,6 +357,10 @@ export interface FoodClassificationResult {
   visualInspection?: VisualInspectionSummary;
   detectedItems?: DetectedFoodItem[];
   mealTotals?: MealMacroTotals;
+  nutrientsPer100g?: BarcodeNutrients;
+  healthEvaluation?: HealthEvaluation | null;
+  fssaiComparison?: FssaiComparison | null;
+  fssaiIngredients?: FssaiIngredientEstimate[];
 }
 
 export interface AnalyzeFoodResponse {
@@ -315,6 +382,10 @@ export interface AnalyzeFoodResponse {
   storageRecommendation: string;
   caloriesNote: string;
   nutrients?: FoodNutrientEstimate;
+  nutrientsPer100g?: BarcodeNutrients;
+  healthEvaluation?: HealthEvaluation | null;
+  fssaiComparison?: FssaiComparison | null;
+  fssaiIngredients?: FssaiIngredientEstimate[];
   keyNutrients: string[];
   medicalGuidance: MedicalConditionGuidance[];
   thresholdAlerts?: ThresholdAlertItem[];
@@ -364,6 +435,9 @@ export interface BarcodeProductInfo {
   countries: string;
   stores: string;
   healthSummary: string;
+  healthEvaluation?: HealthEvaluation | null;
+  fssaiComparison?: FssaiComparison | null;
+  fssaiIngredients?: FssaiIngredientEstimate[];
   storageRecommendation: string;
   caloriesNote: string;
   keyNutrients: string[];
@@ -456,6 +530,161 @@ export function parseMedicalGuidance(
       };
     })
     .filter((item) => item.reason.length > 0);
+}
+
+const sanitizeField = (val: unknown, fallback = ''): string =>
+  String(val ?? fallback)
+    .replace(/\|/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+export function serializeNutritionFactors(
+  evaluation?: HealthEvaluation | null
+): string[] {
+  if (!evaluation) return [];
+  const merged = [
+    ...(evaluation.negativeFactors || []),
+    ...(evaluation.positiveFactors || []),
+  ].slice(0, 12);
+  return merged.map((f) => {
+    const polarity = f.polarity === '+' ? '+' : '-';
+    return `${polarity} | ${sanitizeField(f.factor).slice(0, 60)} | ${sanitizeField(f.detail).slice(0, 150)}`.slice(
+      0,
+      240
+    );
+  });
+}
+
+export function parseNutritionFactors(lines: string[]): HealthFactorItem[] {
+  return (lines || [])
+    .map((line): HealthFactorItem | null => {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length < 3) return null;
+      const polarity: '+' | '-' = parts[0] === '+' ? '+' : '-';
+      return {
+        polarity,
+        factor: parts[1] || 'Nutrition Factor',
+        detail: parts.slice(2).join(' — '),
+      };
+    })
+    .filter((item): item is HealthFactorItem => Boolean(item && item.detail));
+}
+
+export function serializeFssaiIngredients(
+  items?: FssaiIngredientEstimate[] | null
+): string[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 12).map((item) => {
+    const name = sanitizeField(item.name, 'Ingredient').slice(0, 70);
+    const pct = Number.isFinite(Number(item.avgPercent))
+      ? Number(item.avgPercent).toFixed(1)
+      : '0';
+    const g = Number.isFinite(Number(item.avgGramsPer100g))
+      ? Number(item.avgGramsPer100g).toFixed(1)
+      : pct;
+    const note = sanitizeField(item.sourceNote || item.role || 'FSSAI QUID avg').slice(
+      0,
+      90
+    );
+    return `${name} | ${pct} | ${g} | ${note}`.slice(0, 220);
+  });
+}
+
+export function parseFssaiIngredients(
+  lines: string[]
+): FssaiIngredientEstimate[] {
+  return (lines || [])
+    .map((line): FssaiIngredientEstimate | null => {
+      const parts = line.split('|').map((p) => p.trim());
+      if (parts.length < 3) return null;
+      const avgPercent = Number(parts[1]);
+      const avgGramsPer100g = Number(parts[2]);
+      return {
+        name: parts[0] || 'Ingredient',
+        avgPercent: Number.isFinite(avgPercent) ? avgPercent : 0,
+        avgGramsPer100g: Number.isFinite(avgGramsPer100g)
+          ? avgGramsPer100g
+          : Number.isFinite(avgPercent)
+            ? avgPercent
+            : 0,
+        sourceNote: parts.slice(3).join(' — ') || 'FSSAI average estimate',
+      };
+    })
+    .filter(
+      (item): item is FssaiIngredientEstimate =>
+        Boolean(item && item.name.length > 0)
+    );
+}
+
+export function serializeFssaiComparisons(
+  comp?: FssaiComparison | null
+): string[] {
+  if (!comp || !Array.isArray(comp.items)) return [];
+  return comp.items.slice(0, 10).map((it) => {
+    return [
+      sanitizeField(it.nutrient).slice(0, 28),
+      sanitizeField(it.label).slice(0, 32),
+      Number.isFinite(Number(it.actual)) ? String(it.actual) : '0',
+      sanitizeField(it.unit).slice(0, 10),
+      sanitizeField(it.standardLabel).slice(0, 40),
+      Number.isFinite(Number(it.standardMin)) ? String(it.standardMin) : '0',
+      Number.isFinite(Number(it.standardMax)) ? String(it.standardMax) : '0',
+      it.status,
+      it.assessment,
+      sanitizeField(it.deltaText).slice(0, 80),
+    ]
+      .join(' | ')
+      .slice(0, 260);
+  });
+}
+
+export function parseFssaiComparisons(
+  lines: string[],
+  basisLabel = 'per 100g'
+): FssaiComparison | null {
+  if (!Array.isArray(lines) || lines.length === 0) return null;
+  const items: FssaiNutrientComparisonItem[] = [];
+  for (const line of lines) {
+    const parts = line.split('|').map((p) => p.trim());
+    if (parts.length < 10) continue;
+    const rawStatus = parts[7];
+    const status: FssaiNutrientStatus =
+      rawStatus === 'more' || rawStatus === 'less' ? rawStatus : 'within';
+    const rawAss = parts[8];
+    const assessment: FssaiNutrientAssessment =
+      rawAss === 'beneficial' ||
+      rawAss === 'optimal' ||
+      rawAss === 'neutral' ||
+      rawAss === 'caution' ||
+      rawAss === 'high_concern' ||
+      rawAss === 'low_concern'
+        ? rawAss
+        : 'optimal';
+    items.push({
+      nutrient: parts[0],
+      label: parts[1],
+      actual: Number(parts[2]) || 0,
+      unit: parts[3],
+      standardLabel: parts[4],
+      standardMin: Number(parts[5]) || 0,
+      standardMax: Number(parts[6]) || 0,
+      status,
+      assessment,
+      deltaText: parts.slice(9).join(' — '),
+    });
+  }
+  if (items.length === 0) return null;
+  return {
+    basisLabel: basisLabel || 'per 100g',
+    items,
+    moreCount: items.filter((i) => i.status === 'more').length,
+    lessCount: items.filter((i) => i.status === 'less').length,
+    concernExcessCount: items.filter(
+      (i) => i.assessment === 'high_concern' || i.assessment === 'caution'
+    ).length,
+    concernDeficientCount: items.filter((i) => i.assessment === 'low_concern')
+      .length,
+  };
 }
 
 export function normalizeCategory(input: string): FoodCategory {

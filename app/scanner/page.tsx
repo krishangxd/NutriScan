@@ -32,6 +32,11 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { BarcodeScannerPanel } from '@/components/BarcodeScannerPanel';
+import {
+  FssaiComparisonCard,
+  FssaiIngredientsCard,
+  HealthVerdictCard,
+} from '@/components/HealthFssaiSections';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import { postAiJson } from '@/src/lib/api-client';
 import {
@@ -43,15 +48,18 @@ import {
   FOOD_CATEGORIES,
   MEDICAL_CONDITION_PRESETS,
   STORAGE_LOCATIONS,
+  serializeFssaiComparisons,
+  serializeFssaiIngredients,
   serializeMedicalGuidance,
+  serializeNutritionFactors,
   type AnalyzeFoodResponse,
   type DetectedFoodItem,
   type FoodCategory,
   type FoodClassificationResult,
 } from '@/src/lib/types';
 
-const MAX_SCAN_DIMENSION = 896;
-const SCAN_JPEG_QUALITY = 0.8;
+const MAX_SCAN_DIMENSION = 1088;
+const SCAN_JPEG_QUALITY = 0.85;
 
 interface EditableDetectedItem extends DetectedFoodItem {
   selected: boolean;
@@ -458,6 +466,13 @@ function ScannerWorkflow() {
         carbsGrams: it.carbsGrams,
         fatGrams: it.fatGrams,
       })),
+      ...(params.cls?.nutrientsPer100g
+        ? { nutrientsPer100g: params.cls.nutrientsPer100g }
+        : {}),
+      ...(params.cls?.fssaiIngredients &&
+      params.cls.fssaiIngredients.length > 0
+        ? { estimatedIngredients: params.cls.fssaiIngredients }
+        : {}),
       userContext: {
         ...(purchaseDate ? { purchaseDate } : {}),
         ...(openingDate ? { openingDate } : {}),
@@ -540,6 +555,32 @@ function ScannerWorkflow() {
           medicalGuidance: serializeMedicalGuidance(
             res.analysis.medicalGuidance ?? []
           ),
+          ...(res.analysis.healthEvaluation
+            ? {
+                healthVerdict: res.analysis.healthEvaluation.verdict,
+                healthScore: res.analysis.healthEvaluation.score,
+                healthSummary: res.analysis.healthEvaluation.summary,
+                nutritionFactors: serializeNutritionFactors(
+                  res.analysis.healthEvaluation
+                ),
+              }
+            : {}),
+          ...(res.analysis.fssaiComparison
+            ? {
+                fssaiBasisLabel: res.analysis.fssaiComparison.basisLabel,
+                fssaiComparisons: serializeFssaiComparisons(
+                  res.analysis.fssaiComparison
+                ),
+              }
+            : {}),
+          ...(res.analysis.fssaiIngredients &&
+          res.analysis.fssaiIngredients.length > 0
+            ? {
+                fssaiIngredients: serializeFssaiIngredients(
+                  res.analysis.fssaiIngredients
+                ),
+              }
+            : {}),
           modelVersion: res.analysis.modelVersion,
         });
         if (!firstSaved) {
@@ -585,6 +626,32 @@ function ScannerWorkflow() {
       medicalGuidance: serializeMedicalGuidance(
         res.analysis.medicalGuidance ?? []
       ),
+      ...(res.analysis.healthEvaluation
+        ? {
+            healthVerdict: res.analysis.healthEvaluation.verdict,
+            healthScore: res.analysis.healthEvaluation.score,
+            healthSummary: res.analysis.healthEvaluation.summary,
+            nutritionFactors: serializeNutritionFactors(
+              res.analysis.healthEvaluation
+            ),
+          }
+        : {}),
+      ...(res.analysis.fssaiComparison
+        ? {
+            fssaiBasisLabel: res.analysis.fssaiComparison.basisLabel,
+            fssaiComparisons: serializeFssaiComparisons(
+              res.analysis.fssaiComparison
+            ),
+          }
+        : {}),
+      ...(res.analysis.fssaiIngredients &&
+      res.analysis.fssaiIngredients.length > 0
+        ? {
+            fssaiIngredients: serializeFssaiIngredients(
+              res.analysis.fssaiIngredients
+            ),
+          }
+        : {}),
       modelVersion: res.analysis.modelVersion,
     });
 
@@ -1491,7 +1558,7 @@ function ScannerWorkflow() {
                             : 'bg-light-surface-container/40 dark:bg-dark-surface-container/40 border-transparent opacity-60'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2">
                           <input
                             type="checkbox"
                             checked={item.selected}
@@ -1506,24 +1573,24 @@ function ScannerWorkflow() {
                               updateDetectedItemName(idx, e.target.value)
                             }
                             aria-label={`Edit item ${idx + 1} name`}
-                            className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 text-sm font-semibold"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 text-sm font-semibold"
                           />
-                          <span className="text-[11px] font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
-                            {item.estimatedPortion}
-                          </span>
                           <button
                             type="button"
                             onClick={() => removeDetectedItem(idx)}
                             aria-label={`Remove ${item.name}`}
-                            className="p-1.5 rounded-lg text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error cursor-pointer"
+                            className="p-1.5 rounded-lg text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error cursor-pointer shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <div className="pl-6.5 flex flex-wrap items-center gap-2 text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        <div className="pl-6 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          <span className="font-mono font-medium">
+                            {item.estimatedPortion}
+                          </span>
                           {item.calories > 0 ? (
                             <span className="font-mono font-semibold text-light-on-surface dark:text-dark-on-surface">
-                              ~{item.calories} kcal · {item.proteinGrams}g P ·{' '}
+                              · ~{item.calories} kcal · {item.proteinGrams}g P ·{' '}
                               {item.carbsGrams}g C · {item.fatGrams}g F
                             </span>
                           ) : null}
@@ -1596,6 +1663,32 @@ function ScannerWorkflow() {
                     </div>
                   ) : null}
                 </div>
+
+                {/* Live Health Verdict, FSSAI 100g Preview & Ingredients */}
+                {classification?.healthEvaluation ? (
+                  <HealthVerdictCard
+                    evaluation={classification.healthEvaluation}
+                    compact
+                  />
+                ) : null}
+
+                {classification?.fssaiComparison ? (
+                  <FssaiComparisonCard
+                    comparison={classification.fssaiComparison}
+                    compact
+                  />
+                ) : null}
+
+                {classification?.fssaiIngredients &&
+                classification.fssaiIngredients.length > 0 ? (
+                  <FssaiIngredientsCard
+                    ingredients={classification.fssaiIngredients}
+                    basisLabel={
+                      classification.fssaiComparison?.basisLabel || 'per 100g'
+                    }
+                    compact
+                  />
+                ) : null}
 
                 {/* Medical Conditions to Check */}
                 <div className="p-4 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/40 dark:border-dark-outline-variant/40 space-y-3">

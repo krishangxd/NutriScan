@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from backend.gemini_client import NUTRISCAN_AI_MODEL, generate_json_with_retry
+from backend.services.fssai_standards import evaluate_health_and_fssai
 
 VALID_CATEGORIES = {
     "produce",
@@ -382,6 +383,42 @@ def classify_food(
             "visibleConditionSummary": {"type": "STRING"},
             "abnormalities": {"type": "ARRAY", "items": {"type": "STRING"}},
             "hasConcerningVisualCues": {"type": "BOOLEAN"},
+            "estimatedIngredients": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": {"type": "STRING"},
+                        "avgPercent": {"type": "NUMBER"},
+                        "avgGramsPer100g": {"type": "NUMBER"},
+                        "role": {"type": "STRING"},
+                    },
+                    "required": ["name", "avgPercent", "avgGramsPer100g", "role"],
+                },
+            },
+            "nutrientsPer100g": {
+                "type": "OBJECT",
+                "properties": {
+                    "calories": {"type": "INTEGER"},
+                    "proteinGrams": {"type": "NUMBER"},
+                    "carbsGrams": {"type": "NUMBER"},
+                    "fatGrams": {"type": "NUMBER"},
+                    "saturatedFatGrams": {"type": "NUMBER"},
+                    "fiberGrams": {"type": "NUMBER"},
+                    "sugarGrams": {"type": "NUMBER"},
+                    "sodiumMg": {"type": "INTEGER"},
+                },
+                "required": [
+                    "calories",
+                    "proteinGrams",
+                    "carbsGrams",
+                    "fatGrams",
+                    "saturatedFatGrams",
+                    "fiberGrams",
+                    "sugarGrams",
+                    "sodiumMg",
+                ],
+            },
             "detectedItems": {
                 "type": "ARRAY",
                 "items": {
@@ -436,6 +473,8 @@ def classify_food(
             "visibleConditionSummary",
             "abnormalities",
             "hasConcerningVisualCues",
+            "estimatedIngredients",
+            "nutrientsPer100g",
             "detectedItems",
         ],
     }
@@ -448,16 +487,16 @@ def classify_food(
 
     if has_image:
         instruction = (
-            "Inspect this food photograph carefully (especially unpackaged meals, cooked plates, bowls, fresh produce, street food, baked goods, drinks, and raw ingredients). "
-            "Detect EVERY distinct visible food item in the photo (up to 8 items) inside `detectedItems` with realistic portion and USDA-aligned macro estimates for each item! "
-            "For example, a dinner plate with grilled chicken, broccoli, and brown rice MUST list all 3 items separately in `detectedItems` AND set `detectedName` to a concise combined meal title like 'Grilled Chicken, Broccoli & Brown Rice Plate'. "
-            "For a single item (like a red apple or loaf of bread), put that 1 item in `detectedItems` and set `detectedName` to its specific name. "
-            "Only set isFoodDetected=false if the image genuinely contains NO food, drink, or edible ingredients whatsoever."
+            "Inspect this food photograph carefully (especially unpackaged meals, cooked plates, street food, Indian/global curries & flatbreads, fruits, baked goods, drinks, and raw ingredients).\n"
+            "STRICT OUTPUT RULES (ALL FIELDS REQUIRED):\n"
+            "1. `detectedItems`: Identify EVERY distinct visible food item in the photo (up to 8 separate items). NEVER collapse a multi-item plate into 1 row; every row MUST include non-zero USDA/ICMR-NIN estimates for `calories`, `proteinGrams`, `carbsGrams`, `fatGrams`, `fiberGrams`, `sugarGrams`, and `sodiumMg` matching `estimatedPortion`.\n"
+            "2. `nutrientsPer100g`: Provide realistic standardized nutrition per 100g (or per 100ml for beverages) across ALL 8 keys (`calories`, `proteinGrams`, `carbsGrams`, `fatGrams`, `saturatedFatGrams`, `fiberGrams`, `sugarGrams`, `sodiumMg`). Never leave calories or macros at 0 unless it is plain water/black unsweetened coffee/tea.\n"
+            "3. `estimatedIngredients`: List primary ingredients in FSSAI descending weight order with `avgPercent` and `avgGramsPer100g` summing near 100 (and `role`).\n"
+            "4. `isFoodDetected`: Set true if any edible food, produce, packaged item, or beverage is visible; set false only if no food/drink is present.\n"
+            "5. `visibleConditionSummary` & `abnormalities`: Concisely report observable surface traits (searing, oil/ghee sheen, ripeness, bruising, wilting, spots, mold-like fuzz, sliminess). Set `hasConcerningVisualCues=true` only if mold, rot, sliminess, or clear spoilage is visible.\n"
             f"{hint_block}\n"
-            "Pick category values strictly from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
-            "Pick suggestedStorageLocation strictly from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
-            "In visibleConditionSummary, concisely report observable surface traits (color, browning/sear, ripeness, bruising, wilting, spots, mold-like fuzz, sliminess). "
-            "List visible blemishes/spoilage cues in abnormalities (or empty array if none), and set hasConcerningVisualCues=true only if mold, rot, sliminess, or clear spoilage is visible."
+            "Pick category values strictly from: produce, dairy, bakery, protein, pantry, prepared, beverage, other.\n"
+            "Pick suggestedStorageLocation strictly from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf."
         )
         parts: list[dict[str, Any]] = [
             {"text": instruction},
@@ -465,12 +504,14 @@ def classify_food(
         ]
     else:
         instruction = (
-            f'Parse this user-described unpackaged food or homemade meal into distinct food items: "{clean_hint}". '
-            "Split compound meals into individual items inside `detectedItems` (up to 8 items) with realistic USDA-aligned portions and macros, and set `detectedName` to the concise meal/food title. "
-            "Set isFoodDetected=true unless the text clearly is not food. "
-            "Pick category values from: produce, dairy, bakery, protein, pantry, prepared, beverage, other. "
-            "Pick suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf. "
-            "Set visibleConditionSummary to explain that this assessment is based on user description without a photograph."
+            f'Parse this user-described unpackaged food or homemade meal into distinct food items: "{clean_hint}".\n'
+            "STRICT OUTPUT RULES (ALL FIELDS REQUIRED):\n"
+            "1. `detectedItems`: Split compound meals into individual items (e.g. '2 boiled eggs', '1 cup steamed broccoli', '1 slice whole wheat toast' -> 3 separate objects in `detectedItems`, up to 8 items). Every item MUST include realistic USDA/ICMR-NIN `calories`, `proteinGrams`, `carbsGrams`, `fatGrams`, `fiberGrams`, `sugarGrams`, and `sodiumMg` for its `estimatedPortion`.\n"
+            "2. `nutrientsPer100g`: Provide realistic combined dish nutrition strictly per 100g (or per 100ml for beverages) across all 8 keys (`calories`, `proteinGrams`, `carbsGrams`, `fatGrams`, `saturatedFatGrams`, `fiberGrams`, `sugarGrams`, `sodiumMg`).\n"
+            "3. `estimatedIngredients`: List main ingredients in FSSAI descending weight order (`avgPercent` & `avgGramsPer100g` summing near 100, plus `role`).\n"
+            "4. Set `detectedName` to the concise meal/food title and `isFoodDetected=true` unless the text clearly is not food.\n"
+            "5. Pick category values strictly from: produce, dairy, bakery, protein, pantry, prepared, beverage, other; and suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf.\n"
+            "6. Set visibleConditionSummary to explain that this assessment is based on user description without a photograph."
         )
         parts = [{"text": instruction}]
 
@@ -479,7 +520,7 @@ def classify_food(
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
-        max_completion_tokens=1600,
+        max_completion_tokens=2400,
     )
 
     if not isinstance(parsed, dict):
@@ -540,12 +581,126 @@ def classify_food(
         is_food=is_food,
     )
 
+    raw_100g = parsed.get("nutrientsPer100g") if isinstance(parsed.get("nutrientsPer100g"), dict) else {}
+    per_100g = reconcile_macro_calories(
+        {
+            "calories": _to_nonneg_int(raw_100g.get("calories"), 0),
+            "proteinGrams": _round_one(raw_100g.get("proteinGrams")),
+            "carbsGrams": _round_one(raw_100g.get("carbsGrams")),
+            "fatGrams": _round_one(raw_100g.get("fatGrams")),
+            "saturatedFatGrams": _round_one(raw_100g.get("saturatedFatGrams")),
+            "fiberGrams": _round_one(raw_100g.get("fiberGrams")),
+            "sugarGrams": _round_one(raw_100g.get("sugarGrams")),
+            "sodiumMg": _to_nonneg_int(raw_100g.get("sodiumMg"), 0),
+        }
+    )
+
+    is_naturally_zero_cal = bool(
+        re.search(
+            r"\b(plain\s+water|mineral\s+water|sparkling\s+water|drinking\s+water|black\s+coffee|unsweetened\s+tea)\b",
+            f"{detected_name} {clean_hint}".lower(),
+        )
+    )
+    needs_nutrition_recovery = is_food and not is_naturally_zero_cal and (
+        per_100g["calories"] <= 0 and meal_totals.get("calories", 0) <= 0
+    )
+    if needs_nutrition_recovery:
+        recovery_schema = {
+            "type": "OBJECT",
+            "properties": {
+                "detectedItems": schema["properties"]["detectedItems"],
+                "nutrientsPer100g": schema["properties"]["nutrientsPer100g"],
+            },
+            "required": ["detectedItems", "nutrientsPer100g"],
+        }
+        recovery_context = clean_hint or detected_name
+        try:
+            recovered = generate_json_with_retry(
+                parts=[
+                    {
+                        "text": (
+                            f'Estimate accurate USDA/ICMR-NIN nutrition for "{recovery_context}" (dish: "{detected_name}", category: "{detected_category}"). '
+                            "Return ONLY `detectedItems` (split multi-item meals into individual items with realistic portions and non-zero calories/protein/carbs/fat/fiber/sugar/sodiumMg) "
+                            "and `nutrientsPer100g` (standardized per 100g or 100ml)."
+                        )
+                    }
+                ],
+                response_schema=recovery_schema,
+                model=NUTRISCAN_AI_MODEL,
+                thinking_level="LOW",
+                max_completion_tokens=1200,
+            )
+            if isinstance(recovered, dict):
+                rec_items, rec_totals = _normalize_detected_items(
+                    recovered.get("detectedItems"),
+                    fallback_name=detected_name,
+                    fallback_category=detected_category,
+                    fallback_storage=storage_loc,
+                    fallback_qty=qty_num,
+                    fallback_unit=qty_unit,
+                    fallback_conf=confidence,
+                    is_food=True,
+                )
+                if rec_items and (rec_totals.get("calories", 0) > 0 or len(rec_items) > len(detected_items)):
+                    detected_items = rec_items
+                    meal_totals = rec_totals
+                rec_raw_100g = (
+                    recovered.get("nutrientsPer100g")
+                    if isinstance(recovered.get("nutrientsPer100g"), dict)
+                    else {}
+                )
+                rec_100g = reconcile_macro_calories(
+                    {
+                        "calories": _to_nonneg_int(rec_raw_100g.get("calories"), 0),
+                        "proteinGrams": _round_one(rec_raw_100g.get("proteinGrams")),
+                        "carbsGrams": _round_one(rec_raw_100g.get("carbsGrams")),
+                        "fatGrams": _round_one(rec_raw_100g.get("fatGrams")),
+                        "saturatedFatGrams": _round_one(rec_raw_100g.get("saturatedFatGrams")),
+                        "fiberGrams": _round_one(rec_raw_100g.get("fiberGrams")),
+                        "sugarGrams": _round_one(rec_raw_100g.get("sugarGrams")),
+                        "sodiumMg": _to_nonneg_int(rec_raw_100g.get("sodiumMg"), 0),
+                    }
+                )
+                if rec_100g["calories"] > 0:
+                    per_100g = rec_100g
+        except Exception:
+            pass
+
     if detected_items and detected_name in ("Unidentified item", "Food", "Meal", "Dish", "Plate"):
         detected_name = (
             ", ".join(i["name"] for i in detected_items[:3])[:120]
             if len(detected_items) > 1
             else detected_items[0]["name"]
         )
+
+    if per_100g["calories"] <= 0 and meal_totals.get("calories", 0) > 0:
+        # Derive conservative per-100g estimate from meal totals if LLM omitted per-100g
+        est_grams = max(100.0, float(meal_totals["calories"]) / 1.8)
+        factor = 100.0 / est_grams
+        per_100g = reconcile_macro_calories(
+            {
+                "calories": int(round(meal_totals["calories"] * factor)),
+                "proteinGrams": round(meal_totals["proteinGrams"] * factor, 1),
+                "carbsGrams": round(meal_totals["carbsGrams"] * factor, 1),
+                "fatGrams": round(meal_totals["fatGrams"] * factor, 1),
+                "saturatedFatGrams": round(meal_totals["fatGrams"] * factor * 0.3, 1),
+                "fiberGrams": round(meal_totals["fiberGrams"] * factor, 1),
+                "sugarGrams": round(meal_totals["sugarGrams"] * factor, 1),
+                "sodiumMg": int(round(meal_totals["sodiumMg"] * factor)),
+            }
+        )
+
+    fssai_bundle = (
+        evaluate_health_and_fssai(
+            per_100g,
+            food_name=detected_name,
+            category=detected_category,
+            raw_ingredients=parsed.get("estimatedIngredients"),
+            detected_items=detected_items,
+        )
+        if is_food
+        else None
+    )
 
     return {
         "isFoodDetected": is_food,
@@ -568,6 +723,10 @@ def classify_food(
         },
         "detectedItems": detected_items,
         "mealTotals": meal_totals,
+        "nutrientsPer100g": per_100g,
+        "healthEvaluation": fssai_bundle["healthEvaluation"] if fssai_bundle else None,
+        "fssaiComparison": fssai_bundle["fssaiComparison"] if fssai_bundle else None,
+        "fssaiIngredients": fssai_bundle["fssaiIngredients"] if fssai_bundle else [],
     }
 
 
@@ -644,6 +803,8 @@ def analyze_food_comprehensive(
     visual_inspection: dict[str, Any] | None = None,
     thresholds: dict[str, Any] | None = None,
     detected_items: list[dict[str, Any]] | None = None,
+    precomputed_nutrients_100g: dict[str, Any] | None = None,
+    precomputed_ingredients: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     category = normalize_category(confirmed_category)
     context = user_context or {}
@@ -749,6 +910,42 @@ def analyze_food_comprehensive(
                     "vitaminsAndMinerals",
                 ],
             },
+            "nutrientsPer100g": {
+                "type": "OBJECT",
+                "properties": {
+                    "calories": {"type": "INTEGER"},
+                    "proteinGrams": {"type": "NUMBER"},
+                    "carbsGrams": {"type": "NUMBER"},
+                    "fatGrams": {"type": "NUMBER"},
+                    "saturatedFatGrams": {"type": "NUMBER"},
+                    "fiberGrams": {"type": "NUMBER"},
+                    "sugarGrams": {"type": "NUMBER"},
+                    "sodiumMg": {"type": "INTEGER"},
+                },
+                "required": [
+                    "calories",
+                    "proteinGrams",
+                    "carbsGrams",
+                    "fatGrams",
+                    "saturatedFatGrams",
+                    "fiberGrams",
+                    "sugarGrams",
+                    "sodiumMg",
+                ],
+            },
+            "estimatedIngredients": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": {"type": "STRING"},
+                        "avgPercent": {"type": "NUMBER"},
+                        "avgGramsPer100g": {"type": "NUMBER"},
+                        "role": {"type": "STRING"},
+                    },
+                    "required": ["name", "avgPercent", "avgGramsPer100g", "role"],
+                },
+            },
             "medicalGuidance": {
                 "type": "ARRAY",
                 "items": {
@@ -772,11 +969,13 @@ def analyze_food_comprehensive(
             "storageRecommendation",
             "caloriesEstimate",
             "nutrients",
+            "nutrientsPer100g",
+            "estimatedIngredients",
             "medicalGuidance",
         ],
     }
 
-    prompt = f"""Perform a concise, factual freshness window estimate, accurate USDA-aligned nutrient estimate, and informational medical-condition suitability check for this food.
+    prompt = f"""Perform a concise, factual freshness window estimate, accurate USDA/ICMR-NIN nutrient estimate, FSSAI standard ingredient composition breakdown, and informational medical-condition suitability check for this food.
 
 Context:
 {context_lines}
@@ -784,8 +983,9 @@ Context:
 STRICT SAFETY & ACCURACY RULES:
 1. Visible Condition: Report only observable surface traits (color, bruising, wilting, mold-like spots, sliminess). NEVER claim food is guaranteed safe or pathogen-free.
 2. Freshness & Suitability: Never give a guaranteed expiry date. If mold, rot, sliminess, or severe spoilage is visible, set hasConcerningVisualCues=true, suitabilityStatus="do_not_recommend", freshnessStatusLabel="Avoid use". For perishable items (dairy, protein, prepared) without dates, prefer "inspect_carefully".
-3. Accurate Macros & Calories: Use realistic USDA standard reference values for the stated servingBasis (e.g., "per 100g" or "per 1 medium item"). Ensure calories match Atwater energy (~4*protein + 4*netCarbs + 9*fat), sugarGrams <= carbsGrams, and saturatedFatGrams <= fatGrams. Include 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
-4. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason grounded in glycemic load, sugar, sodium, saturated fat, potassium, purines, gluten, or acidity. Never diagnose."""
+3. Accurate Macros & Calories (Serving + Per 100g): Fill `nutrients` for the natural servingBasis (e.g., "per serving (~220g)") AND ALSO fill `nutrientsPer100g` strictly standardized per 100g (or per 100ml if beverage) for FSSAI comparison. Ensure calories match Atwater energy (~4*protein + 4*netCarbs + 9*fat), sugarGrams <= carbsGrams, and saturatedFatGrams <= fatGrams. Include 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
+4. FSSAI Ingredient Breakdown: In `estimatedIngredients`, list up to 8 primary ingredients in descending weight order (per FSSAI QUID labelling standards) with realistic average `avgPercent` and `avgGramsPer100g` summing near 100 (e.g., primary base, sauces/oils, salt/sugar/spices).
+5. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason grounded in glycemic load, sugar, sodium, saturated fat, potassium, purines, gluten, or acidity. Never diagnose."""
 
     if has_precomputed_visual or not image_base64:
         parts: list[dict[str, Any]] = [{"text": prompt}]
@@ -800,7 +1000,7 @@ STRICT SAFETY & ACCURACY RULES:
         response_schema=schema,
         model=NUTRISCAN_AI_MODEL,
         thinking_level="LOW",
-        max_completion_tokens=1350,
+        max_completion_tokens=1650,
     )
 
     if not isinstance(parsed, dict):
@@ -852,6 +1052,55 @@ STRICT SAFETY & ACCURACY RULES:
                 if str(x).strip()
             ][:7],
         }
+    )
+
+    raw_100g = (
+        parsed.get("nutrientsPer100g")
+        if isinstance(parsed.get("nutrientsPer100g"), dict)
+        and _to_nonneg_int(parsed["nutrientsPer100g"].get("calories"), 0) > 0
+        else (precomputed_nutrients_100g or {})
+    )
+    nutrients_100g = reconcile_macro_calories(
+        {
+            "calories": _to_nonneg_int(raw_100g.get("calories"), 0),
+            "proteinGrams": _round_one(raw_100g.get("proteinGrams")),
+            "carbsGrams": _round_one(raw_100g.get("carbsGrams")),
+            "fatGrams": _round_one(raw_100g.get("fatGrams")),
+            "saturatedFatGrams": _round_one(raw_100g.get("saturatedFatGrams")),
+            "fiberGrams": _round_one(raw_100g.get("fiberGrams")),
+            "sugarGrams": _round_one(raw_100g.get("sugarGrams")),
+            "sodiumMg": _to_nonneg_int(raw_100g.get("sodiumMg"), 0),
+        }
+    )
+    # If LLM omitted nutrientsPer100g, deterministically scale from servingBasis gram/ml hint or copy if 100g
+    if nutrients_100g["calories"] <= 0 and nutrients["calories"] > 0:
+        basis_match = re.search(r"(\d+(?:\.\d+)?)\s*(g|ml)\b", nutrients["servingBasis"], re.IGNORECASE)
+        grams_val = float(basis_match.group(1)) if basis_match else 100.0
+        scale = 100.0 / max(20.0, grams_val)
+        nutrients_100g = reconcile_macro_calories(
+            {
+                "calories": int(round(nutrients["calories"] * scale)),
+                "proteinGrams": round(nutrients["proteinGrams"] * scale, 1),
+                "carbsGrams": round(nutrients["carbsGrams"] * scale, 1),
+                "fatGrams": round(nutrients["fatGrams"] * scale, 1),
+                "saturatedFatGrams": round(nutrients["saturatedFatGrams"] * scale, 1),
+                "fiberGrams": round(nutrients["fiberGrams"] * scale, 1),
+                "sugarGrams": round(nutrients["sugarGrams"] * scale, 1),
+                "sodiumMg": int(round(nutrients["sodiumMg"] * scale)),
+            }
+        )
+
+    raw_ing_input = (
+        parsed.get("estimatedIngredients")
+        if isinstance(parsed.get("estimatedIngredients"), list) and parsed.get("estimatedIngredients")
+        else precomputed_ingredients
+    )
+    fssai_bundle = evaluate_health_and_fssai(
+        nutrients_100g,
+        food_name=confirmed_food_name,
+        category=category,
+        raw_ingredients=raw_ing_input,
+        detected_items=clean_items,
     )
 
     raw_guidance = parsed.get("medicalGuidance") if isinstance(parsed.get("medicalGuidance"), list) else []
@@ -935,6 +1184,10 @@ STRICT SAFETY & ACCURACY RULES:
         )[:500],
         "caloriesNote": calories_estimate[:160],
         "nutrients": nutrients,
+        "nutrientsPer100g": nutrients_100g,
+        "healthEvaluation": fssai_bundle["healthEvaluation"],
+        "fssaiComparison": fssai_bundle["fssaiComparison"],
+        "fssaiIngredients": fssai_bundle["fssaiIngredients"],
         "keyNutrients": key_nutrients,
         "medicalGuidance": medical_guidance,
         "thresholdAlerts": threshold_alerts,
