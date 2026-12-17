@@ -484,5 +484,197 @@ class TestFssaiStandardsAndHealthEvaluation(unittest.TestCase):
         self.assertEqual(out["healthEvaluation"]["verdict"], "Healthy")
 
 
+class TestVisionFallbackAndErrorHandling(unittest.TestCase):
+    def test_content_must_be_string_triggers_vision_fallback_without_blocking_text(self):
+        import os
+        from unittest.mock import patch
+        from backend import gemini_client
+
+        gemini_client._clear_model_state_caches()
+
+        self.assertTrue(
+            gemini_client._is_vision_unsupported_error(400, "messages[1].content must be a string")
+        )
+        self.assertTrue(
+            gemini_client._is_model_unavailable_error(400, "'messages[1].content' : value must be a string")
+        )
+
+        # Ensure known text-only models are excluded from image candidate lists
+        default_img_candidates = gemini_client._build_model_candidates(True, "llama-3.3-70b-versatile")
+        self.assertEqual(
+            default_img_candidates,
+            ["meta-llama/llama-4-scout-17b-16e-instruct"],
+        )
+        with patch.dict(os.environ, {"AI_VISION_MODEL": "qwen/qwen3.8-27b"}, clear=False):
+            img_candidates = gemini_client._build_model_candidates(True, "llama-3.3-70b-versatile")
+        self.assertNotIn("qwen/qwen3.8-27b", img_candidates)
+        self.assertNotIn("llama-3.3-70b-versatile", img_candidates)
+        self.assertIn("meta-llama/llama-4-scout-17b-16e-instruct", img_candidates)
+
+        # Simulate first vision candidate returning 400 "messages[1].content must be a string"
+        # and explicit fallback vision model succeeding
+        seen_models: list[str] = []
+
+        def fake_request(*, model, **_kwargs):
+            seen_models.append(model)
+            if model == "meta-llama/llama-4-scout-17b-16e-instruct":
+                raise gemini_client._to_friendly_error(
+                    400, "INVALID_REQUEST_ERROR", "messages[1].content must be a string"
+                )
+            return '{"ok":true,"food":"apple"}'
+
+        with patch.dict(
+            os.environ,
+            {
+                "GROQ_API_KEY": "gsk_test_dummy_key_12345",
+                "AI_VISION_FALLBACK_MODEL": "custom-vision-fallback",
+            },
+            clear=False,
+        ):
+            with patch.object(
+                gemini_client, "_single_chat_completion_request", side_effect=fake_request
+            ):
+                res = gemini_client.generate_json_with_retry(
+                    parts=[
+                        {"text": "Identify this food"},
+                        {"inlineData": {"mimeType": "image/jpeg", "data": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="}},
+                    ],
+                    response_schema={"type": "OBJECT", "properties": {"ok": {"type": "BOOLEAN"}}},
+                )
+
+        self.assertEqual(res, {"ok": True, "food": "apple"})
+        self.assertIn("meta-llama/llama-4-scout-17b-16e-instruct", seen_models)
+        self.assertIn("custom-vision-fallback", seen_models)
+        # Recorded in _NO_VISION_MODELS, NOT _UNAVAILABLE_MODELS
+        self.assertTrue(
+            gemini_client._is_model_no_vision("meta-llama/llama-4-scout-17b-16e-instruct")
+        )
+        self.assertFalse(
+            gemini_client._is_model_marked_unavailable("meta-llama/llama-4-scout-17b-16e-instruct")
+        )
+        # Excluded on subsequent image calls, but still usable if explicitly passed for text
+        self.assertNotIn(
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            gemini_client._build_model_candidates(True, ""),
+        )
+        self.assertIn(
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            gemini_client._build_model_candidates(False, "meta-llama/llama-4-scout-17b-16e-instruct"),
+        )
+        gemini_client._clear_model_state_caches()
+
+
+class TestKitchenIntelligence(unittest.TestCase):
+    def test_word_boundary_matching_and_ingredient_formatting(self):
+        from backend.services.recipe_intelligence import (
+            _format_ingredient_line,
+            _ingredient_matches_name,
+        )
+
+        self.assertFalse(_ingredient_matches_name("Boiled egg", "oil"))
+        self.assertFalse(_ingredient_matches_name("Grilled steak", "tea"))
+        self.assertTrue(_ingredient_matches_name("Brown Rice", "rice"))
+        self.assertTrue(_ingredient_matches_name("2 large eggs", "Eggs"))
+
+        self.assertEqual(_format_ingredient_line("2 large eggs", "Eggs"), "2 large eggs")
+        self.assertEqual(_format_ingredient_line("2 eggs", "Boiled Eggs"), "Boiled Eggs (2 eggs)")
+        self.assertEqual(_format_ingredient_line("1 medium tomato", "Tomatoes"), "Tomatoes (1 medium tomato)")
+        self.assertEqual(_format_ingredient_line("2 tbsp", "Olive Oil"), "2 tbsp Olive Oil")
+        self.assertEqual(_format_ingredient_line("", "Fresh Spinach"), "Fresh Spinach")
+
+    def test_recommend_recipes_extra_ingredients_meal_type_and_empty_inventory(self):
+        from unittest.mock import patch
+        from backend.services.recipe_intelligence import recommend_recipes
+
+        captured_prompts: list[str] = []
+
+        def fake_llm(*, parts, **_kwargs):
+            captured_prompts.append(parts[0]["text"])
+            return {
+                "recipes": [
+                    {
+                        "title": "Tomato Paneer Scramble",
+                        "prepMinutes": 15,
+                        "servings": 2,
+                        "healthMatchScore": 84,
+                        "tasteMatchScore": 82,
+                        "wasteAwareNote": "Uses your extra paneer and tomatoes.",
+                        "ingredients": [
+                            {
+                                "name": "Paneer",
+                                "quantity": "150g Paneer",
+                                "availableInInventory": False,
+                            },
+                            {
+                                "name": "Tomatoes",
+                                "quantity": "2 medium",
+                                "availableInInventory": False,
+                            },
+                            {
+                                "name": "Boiled egg",
+                                "quantity": "1 boiled egg",
+                                "availableInInventory": True,
+                            },
+                            {
+                                "name": "Olive oil",
+                                "quantity": "1 tbsp",
+                                "availableInInventory": False,
+                            },
+                        ],
+                        "instructions": ["Crumble paneer.", "Saute with tomatoes and spices."],
+                        "nutrition": {
+                            "calories": 360,
+                            "proteinGrams": 22,
+                            "carbsGrams": 10,
+                            "sugarGrams": 4,
+                            "fatGrams": 24,
+                            "saturatedFatGrams": 9,
+                            "fiberGrams": 3,
+                            "sodiumMg": 320,
+                            "highlights": ["High protein breakfast"],
+                            "uncertaintyNote": "Estimate based on standard paneer.",
+                        },
+                    }
+                ]
+            }
+
+        # Empty saved inventory + extra on-hand ingredients + meal_type="breakfast"
+        with patch("backend.services.recipe_intelligence.generate_json_with_retry", side_effect=fake_llm):
+            out = recommend_recipes(
+                inventory=[],
+                health_priority=75,
+                taste_priority=75,
+                cook_with_what_i_have=True,
+                profile={"enabled": True, "dietaryPreferences": ["Vegetarian"]},
+                count=2,
+                extra_ingredients=["paneer", "tomatoes", "oil"],
+                meal_type="breakfast",
+            )
+
+        self.assertEqual(len(out["recipes"]), 1)
+        recipe = out["recipes"][0]
+        self.assertIn("Meal Style Focus: Breakfast dishes", captured_prompts[0])
+        # Word boundary ensures "oil" matches "Olive oil", NOT "Boiled egg", and "150g Paneer" is not duplicated
+        self.assertIn("150g Paneer", recipe["availableIngredients"])
+        self.assertIn("2 medium Tomatoes", recipe["availableIngredients"])
+        self.assertIn("1 tbsp Olive oil", recipe["availableIngredients"])
+        self.assertEqual(recipe["missingIngredients"], ["1 boiled egg"])
+        for k in ("calories", "proteinGrams", "carbsGrams", "sugarGrams", "fatGrams", "saturatedFatGrams", "fiberGrams", "sodiumMg"):
+            self.assertIsInstance(recipe[k], int)
+
+        # Completely empty pantry & no extras: calibrate_recipe_scores uses neutral pool (doesn't tank tasteMatchScore)
+        with patch("backend.services.recipe_intelligence.generate_json_with_retry", side_effect=fake_llm):
+            empty_out = recommend_recipes(
+                inventory=[],
+                health_priority=75,
+                taste_priority=75,
+                cook_with_what_i_have=True,
+                profile={"enabled": False},
+                count=1,
+            )
+        self.assertEqual(len(empty_out["recipes"]), 1)
+        self.assertGreaterEqual(empty_out["recipes"][0]["tasteMatchScore"], 75)
+
+
 if __name__ == "__main__":
     unittest.main()

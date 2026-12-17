@@ -881,6 +881,13 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             profile = {"enabled": False}
         raw_thresholds = body.get("thresholds")
         thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
+        raw_extra = body.get("extraIngredients")
+        extra_ingredients = (
+            [str(x).strip()[:80] for x in raw_extra[:20] if str(x).strip()]
+            if isinstance(raw_extra, list)
+            else None
+        )
+        meal_type = (require_optional_str(body, "mealType", 32) or "any").lower()
 
         result = recommend_recipes(
             inventory=inventory,
@@ -890,6 +897,8 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             profile=profile,
             count=count_int,
             thresholds=thresholds,
+            extra_ingredients=extra_ingredients,
+            meal_type=meal_type,
         )
         self._send_json(HTTPStatus.OK, result)
 

@@ -15,6 +15,7 @@ import queue
 import random
 import re
 import ssl
+import sys
 import threading
 import time
 from typing import Any
@@ -23,19 +24,16 @@ from urllib.parse import urlparse
 DEFAULT_AI_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
 NUTRISCAN_AI_MODEL = (os.environ.get("AI_MODEL") or "llama-3.3-70b-versatile").strip()
 NUTRISCAN_VISION_MODEL = (
-    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-maverick-17b-128e-instruct"
+    os.environ.get("AI_VISION_MODEL") or "meta-llama/llama-4-scout-17b-16e-instruct"
 ).strip()
 NUTRISCAN_FALLBACK_MODEL = (
     os.environ.get("AI_FALLBACK_MODEL") or "llama-3.1-8b-instant"
 ).strip()
 NUTRISCAN_VISION_FALLBACK_MODEL = (
-    os.environ.get("AI_VISION_FALLBACK_MODEL")
-    or "meta-llama/llama-4-scout-17b-16e-instruct"
+    os.environ.get("AI_VISION_FALLBACK_MODEL") or ""
 ).strip()
 _DEFAULT_VISION_CHAIN = (
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
     "meta-llama/llama-4-scout-17b-16e-instruct",
-    "qwen/qwen3.8-27b",
 )
 _DEFAULT_TEXT_CHAIN = (
     "llama-3.3-70b-versatile",
@@ -61,8 +59,11 @@ _PLACEHOLDER_KEYS = {
 # Process-local caches so dead/unsupported models or parameter quirks never waste repeated round-trips
 _MODEL_STATE_LOCK = threading.Lock()
 _UNAVAILABLE_MODELS: dict[str, float] = {}  # model_id -> monotonic expiry
+_NO_VISION_MODELS: set[str] = set()
 _NO_JSON_MODE_MODELS: set[str] = set()
 _NO_REASONING_PARAM_MODELS: set[str] = set()
+_DISCOVERED_VISION_MODELS: list[str] = []
+_DISCOVERED_VISION_EXPIRES_AT: float = 0.0
 _UNAVAILABLE_MODEL_TTL_S = 600.0
 
 
@@ -83,11 +84,25 @@ def _is_model_marked_unavailable(model: str) -> bool:
         return True
 
 
+def _mark_model_no_vision(model: str) -> None:
+    with _MODEL_STATE_LOCK:
+        _NO_VISION_MODELS.add(model)
+
+
+def _is_model_no_vision(model: str) -> bool:
+    with _MODEL_STATE_LOCK:
+        return model in _NO_VISION_MODELS
+
+
 def _clear_model_state_caches() -> None:
+    global _DISCOVERED_VISION_EXPIRES_AT
     with _MODEL_STATE_LOCK:
         _UNAVAILABLE_MODELS.clear()
+        _NO_VISION_MODELS.clear()
         _NO_JSON_MODE_MODELS.clear()
         _NO_REASONING_PARAM_MODELS.clear()
+        _DISCOVERED_VISION_MODELS.clear()
+        _DISCOVERED_VISION_EXPIRES_AT = 0.0
 
 
 class GeminiServiceError(Exception):
@@ -97,12 +112,14 @@ class GeminiServiceError(Exception):
         status_code: int = 500,
         retryable: bool = False,
         model_unavailable: bool = False,
+        vision_unsupported: bool = False,
     ):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.retryable = retryable
         self.model_unavailable = model_unavailable
+        self.vision_unsupported = vision_unsupported
 
 
 def _validate_base_url(raw_url: str) -> tuple[str, str, int, str]:
@@ -332,7 +349,39 @@ def _is_transient_error(code: int, status_str: str, message: str) -> bool:
     )
 
 
+def _is_vision_unsupported_error(code: int, message: str) -> bool:
+    if code not in (400, 403, 404, 422):
+        return False
+    msg = message.lower()
+    if (
+        "must be a string" in msg
+        or "expected a string" in msg
+        or "expected string" in msg
+        or "should be a string" in msg
+    ) and ("content" in msg or "message" in msg):
+        return True
+    if (
+        "image_url" in msg
+        or "image input" in msg
+        or "image content" in msg
+        or "vision" in msg
+        or "multimodal" in msg
+        or "images are not" in msg
+    ) and (
+        "not support" in msg
+        or "unsupported" in msg
+        or "does not support" in msg
+        or "invalid" in msg
+        or "cannot" in msg
+        or "only supports text" in msg
+    ):
+        return True
+    return False
+
+
 def _is_model_unavailable_error(code: int, message: str) -> bool:
+    if _is_vision_unsupported_error(code, message):
+        return True
     msg = message.lower()
     if code == 404:
         return True
@@ -346,10 +395,6 @@ def _is_model_unavailable_error(code: int, message: str) -> bool:
             or "not available" in msg
             or "do not have access" in msg
             or "not enabled" in msg
-        ):
-            return True
-        if ("image_url" in msg or "vision" in msg or "multimodal" in msg or "image input" in msg) and (
-            "not support" in msg or "unsupported" in msg or "invalid" in msg
         ):
             return True
     return False
@@ -367,6 +412,14 @@ def _to_friendly_error(code: int, status_str: str, message: str) -> GeminiServic
             "Groq API rate limit reached. Please wait a moment and try again, or check your Groq quota.",
             status_code=429,
             retryable=True,
+        )
+    if _is_vision_unsupported_error(code, message):
+        return GeminiServiceError(
+            "Image vision analysis is temporarily unavailable on that model; retrying with a vision-capable model.",
+            status_code=502,
+            retryable=True,
+            model_unavailable=True,
+            vision_unsupported=True,
         )
     if _is_model_unavailable_error(code, message):
         return GeminiServiceError(
@@ -629,6 +682,113 @@ def _single_chat_completion_request(
     return joined
 
 
+def _single_gemini_interactions_request(
+    *,
+    model: str,
+    system_prompt: str,
+    parts: list[dict[str, Any]],
+    api_key: str,
+    max_completion_tokens: int = 2048,
+) -> str:
+    """Free-tier Google Gemini Interactions API (/v1beta/interactions) for text & multimodal image scans."""
+    input_items: list[dict[str, Any]] = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        if p.get("text"):
+            input_items.append({"type": "text", "text": str(p["text"])})
+        elif isinstance(p.get("inlineData"), dict) and p["inlineData"].get("data"):
+            input_items.append(
+                {
+                    "type": "image",
+                    "mime_type": str(p["inlineData"].get("mimeType") or "image/jpeg"),
+                    "data": str(p["inlineData"]["data"]),
+                }
+            )
+
+    payload: dict[str, Any] = {
+        "model": model,
+        "system_instruction": system_prompt,
+        "input": input_items,
+        "store": False,
+        "generation_config": {
+            "max_output_tokens": max(256, min(4096, int(max_completion_tokens))),
+        },
+        "response_format": {
+            "type": "text",
+            "mime_type": "application/json",
+        },
+    }
+    body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    host = "generativelanguage.googleapis.com"
+    endpoint_path = "/v1beta/interactions"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "x-goog-api-key": api_key,
+        "User-Agent": "aistudio-build",
+        "Connection": "keep-alive",
+    }
+
+    conn = _CONNECTION_POOL.acquire(host, 443)
+    try:
+        conn.request("POST", endpoint_path, body=body_bytes, headers=headers)
+        response = conn.getresponse()
+        raw_bytes = response.read()
+        status_code = response.status
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+    except (http.client.HTTPException, OSError, TimeoutError) as exc:
+        _CONNECTION_POOL.discard(conn)
+        raise GeminiServiceError(str(exc) or "Network error reaching Gemini API.", 503, True)
+    else:
+        if status_code >= 500:
+            _CONNECTION_POOL.discard(conn)
+        else:
+            _CONNECTION_POOL.release(host, 443, conn)
+
+    if status_code >= 400:
+        code, status_str, message = _parse_error_payload(raw_text, status_code)
+        raise _to_friendly_error(code, status_str, message)
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise GeminiServiceError(f"Malformed JSON from Gemini API: {exc}", 502, True)
+
+    if isinstance(data.get("output_text"), str) and data["output_text"].strip():
+        return data["output_text"].strip()
+
+    steps = data.get("steps")
+    if isinstance(steps, list):
+        chunks: list[str] = []
+        for step in steps:
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            content = step.get("content")
+            if isinstance(content, str):
+                chunks.append(content)
+            elif isinstance(content, list):
+                for c in content:
+                    if isinstance(c, dict) and c.get("type") == "text" and c.get("text"):
+                        chunks.append(str(c["text"]))
+        joined = "".join(chunks).strip()
+        if joined:
+            return joined
+
+    outputs = data.get("outputs")
+    if isinstance(outputs, list):
+        chunks = [
+            str(o.get("text", ""))
+            for o in outputs
+            if isinstance(o, dict) and o.get("type") == "text" and o.get("text")
+        ]
+        joined = "".join(chunks).strip()
+        if joined:
+            return joined
+
+    raise GeminiServiceError("Free AI model returned no output. Please try again.", 502, True)
+
+
 def _single_gemini_generate_content_request(
     *,
     model: str,
@@ -712,19 +872,115 @@ def _single_gemini_generate_content_request(
     raise GeminiServiceError("Free AI model returned no output. Please try again.", 502, True)
 
 
+def _is_known_text_only_model(model: str) -> bool:
+    low = (model or "").strip().lower()
+    if not low:
+        return False
+    if "vl" in low or "vision" in low or "maverick" in low or "scout" in low or "llava" in low or "pixtral" in low:
+        return False
+    return low.startswith(
+        (
+            "llama-3.",
+            "llama3-",
+            "llama-3-",
+            "qwen/",
+            "openai/gpt-oss",
+            "deepseek-",
+            "mixtral-",
+            "gemma2",
+            "gemma-2",
+            "moonshotai/",
+            "allam-",
+        )
+    )
+
+
+def _is_likely_vision_model_id(model_id: str) -> bool:
+    low = (model_id or "").strip().lower()
+    if not low or _is_known_text_only_model(low):
+        return False
+    return any(
+        tok in low
+        for tok in ("vision", "scout", "maverick", "llava", "pixtral", "gemma-3", "llama-4", "-vl", "vl-", "multimodal", "omni")
+    )
+
+
+def _discover_groq_vision_models(
+    host: str, port: int, chat_endpoint_path: str, api_key: str
+) -> list[str]:
+    """Query /models on the Groq-compatible host (cached 5m) to find active vision models."""
+    global _DISCOVERED_VISION_EXPIRES_AT
+    now = time.monotonic()
+    with _MODEL_STATE_LOCK:
+        if _DISCOVERED_VISION_EXPIRES_AT > now:
+            return list(_DISCOVERED_VISION_MODELS)
+
+    models_path = (
+        chat_endpoint_path[: -len("/chat/completions")] + "/models"
+        if chat_endpoint_path.endswith("/chat/completions")
+        else "/openai/v1/models"
+    )
+    discovered: list[str] = []
+    conn = _CONNECTION_POOL.acquire(host, port)
+    try:
+        conn.request(
+            "GET",
+            models_path,
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        resp = conn.getresponse()
+        raw = resp.read()
+        if resp.status == 200:
+            _CONNECTION_POOL.release(host, port, conn)
+            parsed = json.loads(raw.decode("utf-8", errors="replace"))
+            rows = parsed.get("data") if isinstance(parsed, dict) else []
+            if isinstance(rows, list):
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    mid = str(row.get("id") or "").strip()
+                    if (
+                        mid
+                        and _is_likely_vision_model_id(mid)
+                        and not _is_model_no_vision(mid)
+                        and not _is_model_marked_unavailable(mid)
+                    ):
+                        discovered.append(mid)
+        else:
+            _CONNECTION_POOL.discard(conn)
+    except Exception:
+        _CONNECTION_POOL.discard(conn)
+
+    with _MODEL_STATE_LOCK:
+        _DISCOVERED_VISION_MODELS[:] = discovered
+        _DISCOVERED_VISION_EXPIRES_AT = time.monotonic() + 300.0
+    return discovered
+
+
 def _build_model_candidates(has_image: bool, requested_model: str) -> list[str]:
     ordered: list[str] = []
 
     def _add(m: str) -> None:
         cleaned = (m or "").strip()
-        if cleaned and not cleaned.startswith("free/") and cleaned not in ordered:
-            ordered.append(cleaned)
+        if not cleaned or cleaned.startswith("free/") or cleaned in ordered:
+            return
+        if has_image and (_is_known_text_only_model(cleaned) or _is_model_no_vision(cleaned)):
+            return
+        ordered.append(cleaned)
 
     if has_image:
         _add(_pick_groq_model("AI_VISION_MODEL", NUTRISCAN_VISION_MODEL))
         _add(_pick_groq_model("AI_VISION_FALLBACK_MODEL", NUTRISCAN_VISION_FALLBACK_MODEL))
         for default_vm in _DEFAULT_VISION_CHAIN:
             _add(default_vm)
+        with _MODEL_STATE_LOCK:
+            cached_discovered = list(_DISCOVERED_VISION_MODELS)
+        for disc_vm in cached_discovered:
+            _add(disc_vm)
     else:
         _add(
             _pick_groq_model(
@@ -765,30 +1021,37 @@ def generate_json_with_retry(
         f"strictly conforming to this JSON Schema: {schema_json}"
     )
 
-    if _is_google_gemini_key(api_key):
+    def _call_free_gemini(gem_api_key: str) -> dict[str, Any]:
         last_gem_err: GeminiServiceError | None = None
         for gem_model in _FREE_GEMINI_MODELS:
-            try:
-                text = _single_gemini_generate_content_request(
-                    model=gem_model,
-                    system_prompt=system_prompt,
-                    parts=parts,
-                    api_key=api_key,
-                    max_completion_tokens=max_completion_tokens,
-                )
-                return _parse_json_object(text)
-            except json.JSONDecodeError:
-                last_gem_err = GeminiServiceError(
-                    "Free Gemini model returned invalid structured data. Please retry.",
-                    status_code=502,
-                    retryable=True,
-                )
-            except GeminiServiceError as err:
-                last_gem_err = err
-                if not err.retryable and not err.model_unavailable:
-                    raise
-        if last_gem_err is not None:
-            raise last_gem_err
+            for req_fn in (
+                _single_gemini_interactions_request,
+                _single_gemini_generate_content_request,
+            ):
+                try:
+                    text = req_fn(
+                        model=gem_model,
+                        system_prompt=system_prompt,
+                        parts=parts,
+                        api_key=gem_api_key,
+                        max_completion_tokens=max_completion_tokens,
+                    )
+                    return _parse_json_object(text)
+                except json.JSONDecodeError:
+                    last_gem_err = GeminiServiceError(
+                        "Free Gemini model returned invalid structured data. Please retry.",
+                        status_code=502,
+                        retryable=True,
+                    )
+                except GeminiServiceError as err:
+                    last_gem_err = err
+                    if not err.retryable and not err.model_unavailable:
+                        raise
+        assert last_gem_err is not None
+        raise last_gem_err
+
+    if _is_google_gemini_key(api_key):
+        return _call_free_gemini(api_key)
 
     _, host, port, endpoint_path = _validate_base_url(get_ai_base_url())
     has_image, user_content = _convert_parts_to_openai_content(parts)
@@ -800,11 +1063,30 @@ def generate_json_with_retry(
     ]
 
     last_error: GeminiServiceError | None = None
+    primary_real_error: GeminiServiceError | None = None
+    rate_limited_models: list[str] = []
+    attempted_models: set[str] = set()
 
-    for idx, candidate_model in enumerate(candidate_models):
-        # Try each model once immediately; retry once ONLY on transient network/5xx errors (never on 404/unavailable)
-        max_tries_for_model = 2 if idx == 0 else 1
-        for try_num in range(max_tries_for_model):
+    def _record_error(err: GeminiServiceError, model_name: str) -> None:
+        nonlocal last_error, primary_real_error
+        last_error = err
+        if primary_real_error is None or (
+            primary_real_error.model_unavailable and not err.model_unavailable
+        ):
+            primary_real_error = err
+        try:
+            sys.stderr.write(
+                f"[Groq AI] model={model_name} status={err.status_code} "
+                f"unavail={err.model_unavailable} no_vision={err.vision_unsupported} "
+                f"msg={err.message[:160]}\n"
+            )
+            sys.stderr.flush()
+        except Exception:
+            pass
+
+    def _attempt_model(candidate_model: str, tries: int) -> dict[str, Any] | None:
+        attempted_models.add(candidate_model)
+        for try_num in range(tries):
             if try_num > 0:
                 time.sleep(0.35 + random.uniform(0.0, 0.15))
 
@@ -822,43 +1104,71 @@ def generate_json_with_retry(
                 )
                 return _parse_json_object(text)
             except json.JSONDecodeError:
-                last_error = GeminiServiceError(
+                err = GeminiServiceError(
                     "Groq AI returned invalid structured data. Please retry.",
                     status_code=502,
                     retryable=True,
                 )
-                # Move quickly to fallback model instead of stalling on same model
+                _record_error(err, candidate_model)
+                if try_num + 1 < tries:
+                    continue
                 break
             except GeminiServiceError as err:
-                last_error = err
+                _record_error(err, candidate_model)
+                if err.vision_unsupported:
+                    _mark_model_no_vision(candidate_model)
+                    break
                 if err.model_unavailable:
                     _mark_model_unavailable(candidate_model)
-                    # Immediately advance to next fallback model with zero sleep
                     break
                 if err.status_code == 429:
-                    # Rate-limited on this model: immediately try next model (different model quota bucket)
+                    if candidate_model not in rate_limited_models:
+                        rate_limited_models.append(candidate_model)
                     break
                 if not err.retryable:
                     raise
+        return None
+
+    for idx, candidate_model in enumerate(candidate_models):
+        result = _attempt_model(candidate_model, 2 if idx == 0 else 1)
+        if result is not None:
+            return result
+
+    # If configured vision candidate(s) failed, dynamically discover active vision models on the Groq endpoint
+    if has_image:
+        for disc_model in _discover_groq_vision_models(host, port, endpoint_path, api_key):
+            if disc_model in attempted_models:
+                continue
+            result = _attempt_model(disc_model, 1)
+            if result is not None:
+                return result
 
     # Optional cross-provider failover if a free Google GEMINI_API_KEY is also configured alongside GROQ_API_KEY
     gemini_fallback_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if gemini_fallback_key and _is_google_gemini_key(gemini_fallback_key):
-        for gem_model in _FREE_GEMINI_MODELS:
-            try:
-                text = _single_gemini_generate_content_request(
-                    model=gem_model,
-                    system_prompt=system_prompt,
-                    parts=parts,
-                    api_key=gemini_fallback_key,
-                    max_completion_tokens=max_completion_tokens,
-                )
-                return _parse_json_object(text)
-            except (GeminiServiceError, json.JSONDecodeError):
-                continue
+        try:
+            return _call_free_gemini(gemini_fallback_key)
+        except GeminiServiceError:
+            pass
 
-    if last_error is not None:
-        raise last_error
+    # If any candidate was rate-limited (429), pause briefly and retry top rate-limited candidate once
+    if rate_limited_models:
+        time.sleep(1.2 + random.uniform(0.0, 0.25))
+        retry_res = _attempt_model(rate_limited_models[0], 1)
+        if retry_res is not None:
+            return retry_res
+
+    chosen_error = primary_real_error or last_error
+    if chosen_error is not None:
+        if has_image and (chosen_error.vision_unsupported or chosen_error.model_unavailable):
+            raise GeminiServiceError(
+                "Live photo vision is currently unavailable on your API provider. Add a brief dish description in the note field below your photo and tap Retry Scan, or use Describe Food / Packaged Barcode.",
+                status_code=503,
+                retryable=True,
+                model_unavailable=True,
+                vision_unsupported=chosen_error.vision_unsupported,
+            )
+        raise chosen_error
     raise GeminiServiceError(
         "The free AI service could not complete this request right now.", status_code=500
     )

@@ -515,13 +515,36 @@ def classify_food(
         )
         parts = [{"text": instruction}]
 
-    parsed = generate_json_with_retry(
-        parts=parts,
-        response_schema=schema,
-        model=NUTRISCAN_AI_MODEL,
-        thinking_level="LOW",
-        max_completion_tokens=2400,
-    )
+    try:
+        parsed = generate_json_with_retry(
+            parts=parts,
+            response_schema=schema,
+            model=NUTRISCAN_AI_MODEL,
+            thinking_level="LOW",
+            max_completion_tokens=2400,
+        )
+    except Exception:
+        if has_image and len(clean_hint) >= 2:
+            fallback_instruction = (
+                f'Parse this user-described unpackaged food or homemade meal into distinct food items: "{clean_hint}".\n'
+                "STRICT OUTPUT RULES (ALL FIELDS REQUIRED):\n"
+                "1. `detectedItems`: Split compound meals into individual items (up to 8 items). Every item MUST include realistic USDA/ICMR-NIN `calories`, `proteinGrams`, `carbsGrams`, `fatGrams`, `fiberGrams`, `sugarGrams`, and `sodiumMg` for its `estimatedPortion`.\n"
+                "2. `nutrientsPer100g`: Provide realistic combined dish nutrition strictly per 100g (or per 100ml for beverages) across all 8 keys.\n"
+                "3. `estimatedIngredients`: List main ingredients in FSSAI descending weight order (`avgPercent` & `avgGramsPer100g` summing near 100, plus `role`).\n"
+                "4. Set `detectedName` to the concise meal/food title and `isFoodDetected=true` unless the text clearly is not food.\n"
+                "5. Pick category values strictly from: produce, dairy, bakery, protein, pantry, prepared, beverage, other; and suggestedStorageLocation from: Fridge, Crisper Drawer, Freezer, Pantry, Countertop, Cool Dark Shelf.\n"
+                "6. Set visibleConditionSummary to explain that vision inspection was unavailable so nutrition/ingredients reflect your food description."
+            )
+            parsed = generate_json_with_retry(
+                parts=[{"text": fallback_instruction}],
+                response_schema=schema,
+                model=NUTRISCAN_AI_MODEL,
+                thinking_level="LOW",
+                max_completion_tokens=2400,
+            )
+            has_image = False
+        else:
+            raise
 
     if not isinstance(parsed, dict):
         parsed = {}

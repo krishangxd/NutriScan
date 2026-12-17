@@ -6,6 +6,7 @@ calibrates health/taste match scores, and enforces deterministic dietary/medical
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from backend.gemini_client import NUTRISCAN_AI_MODEL, generate_json_with_retry
@@ -21,6 +22,45 @@ def _to_int(val: Any, min_val: int, max_val: int, fallback: int) -> int:
         return fallback
 
 
+def _ingredient_matches_name(ingredient_name: str, pantry_name: str) -> bool:
+    """Word-boundary match so 'oil' does not match 'boiled egg' or 'tea' match 'steak'."""
+    ing = ingredient_name.strip().lower()
+    pan = pantry_name.strip().lower()
+    if not ing or not pan:
+        return False
+    if ing == pan:
+        return True
+    if len(pan) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(pan)}(?:e?s)?(?![a-z0-9])", ing):
+        return True
+    if len(ing) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(ing)}(?:e?s)?(?![a-z0-9])", pan):
+        return True
+    return False
+
+
+def _format_ingredient_line(quantity: str, name: str) -> str:
+    qty = quantity.strip()
+    clean_name = name.strip()
+    if not qty:
+        return clean_name
+    if not clean_name:
+        return qty
+    if _ingredient_matches_name(qty, clean_name):
+        return qty
+
+    def _stem(word: str) -> str:
+        if len(word) > 4 and word.endswith("es"):
+            return word[:-2]
+        if len(word) > 3 and word.endswith("s"):
+            return word[:-1]
+        return word
+
+    qty_stems = {_stem(w) for w in re.findall(r"[a-z]{3,}", qty.lower())}
+    name_words = re.findall(r"[a-z]{3,}", clean_name.lower())
+    if name_words and _stem(name_words[-1]) in qty_stems:
+        return f"{clean_name} ({qty})"
+    return f"{qty} {clean_name}".strip()
+
+
 def calibrate_recipe_scores(
     *,
     ai_health_score: int,
@@ -32,6 +72,7 @@ def calibrate_recipe_scores(
     prep_minutes: int,
     profile: dict[str, Any],
     thresholds: dict[str, Any],
+    has_on_hand_pool: bool = True,
 ) -> tuple[int, int]:
     """
     Combines LLM culinary judgement with deterministic nutritional & inventory scoring
@@ -52,7 +93,7 @@ def calibrate_recipe_scores(
     max_sodium = float(thresholds.get("maxSodiumMg") or profile.get("maxSodiumMg") or 650)
     max_sat_fat = float(thresholds.get("maxSaturatedFatGrams") or profile.get("maxSaturatedFatGrams") or 12)
 
-    det_health = 72.0
+    det_health = 74.0
     det_health += min(14.0, (protein / protein_target_meal) * 12.0)
     det_health += min(10.0, (fiber / fiber_target_meal) * 9.0)
 
@@ -70,10 +111,13 @@ def calibrate_recipe_scores(
 
     health_score = _to_int(0.45 * ai_health_score + 0.55 * det_health, 15, 99, ai_health_score)
 
-    on_hand_ratio = (available_count / max(1, total_ingredients)) if total_ingredients > 0 else 0.5
+    if not has_on_hand_pool:
+        on_hand_ratio = 0.75
+    else:
+        on_hand_ratio = (available_count / max(1, total_ingredients)) if total_ingredients > 0 else 0.5
     prep_bonus = 6.0 if prep_minutes <= 30 else 0.0
     variety_bonus = 6.0 if total_ingredients >= 4 else 2.0
-    det_taste = 66.0 + on_hand_ratio * 16.0 + prep_bonus + variety_bonus
+    det_taste = 68.0 + on_hand_ratio * 16.0 + prep_bonus + variety_bonus
     taste_score = _to_int(0.60 * ai_taste_score + 0.40 * det_taste, 20, 99, ai_taste_score)
 
     return health_score, taste_score
@@ -88,6 +132,8 @@ def recommend_recipes(
     profile: dict[str, Any],
     count: int = 3,
     thresholds: dict[str, Any] | None = None,
+    extra_ingredients: list[str] | None = None,
+    meal_type: str = "any",
 ) -> dict[str, Any]:
     suitable_items = [
         {
@@ -104,6 +150,14 @@ def recommend_recipes(
         for item in inventory
         if isinstance(item, dict) and item.get("latestSuitability") == "suitable_for_use"
     ]
+    clean_extras = [
+        str(x).strip()[:80]
+        for x in (extra_ingredients or [])
+        if str(x).strip()
+    ][:20]
+    clean_meal_type = (meal_type or "any").strip().lower()
+    if clean_meal_type not in ("any", "breakfast", "lunch", "dinner", "snack"):
+        clean_meal_type = "any"
 
     priority_items = [
         item
@@ -111,6 +165,15 @@ def recommend_recipes(
         if item["latestFreshnessLabel"] in ("Use soon", "Peak")
     ]
     target_count = min(3, max(1, count))
+    thresh = thresholds if isinstance(thresholds, dict) else {}
+    min_match_score = _to_int(thresh.get("minMatchScore"), 0, 95, 0)
+    raw_max_prep = thresh.get("maxPrepMinutes")
+    max_prep_minutes = (
+        _to_int(raw_max_prep, 5, 480, 480)
+        if isinstance(raw_max_prep, (int, float)) and raw_max_prep > 0
+        else None
+    )
+    enforce_caps = bool(thresh.get("enforceNutritionCaps", False))
     has_strict_filters = bool(
         profile
         and profile.get("enabled")
@@ -121,36 +184,31 @@ def recommend_recipes(
             or profile.get("dietaryPreferences")
             or profile.get("customRestrictions")
         )
-    ) or bool(isinstance(thresholds, dict) and thresholds.get("enforceNutritionCaps"))
-    candidate_count = min(4, target_count + 1) if has_strict_filters else target_count
+    ) or enforce_caps or min_match_score >= 65 or max_prep_minutes is not None
+    candidate_count = min(5, target_count + 2) if has_strict_filters else target_count
 
-    thresh = thresholds if isinstance(thresholds, dict) else {}
-    min_match_score = _to_int(thresh.get("minMatchScore"), 0, 95, 0)
-    raw_max_prep = thresh.get("maxPrepMinutes")
-    max_prep_minutes = (
-        _to_int(raw_max_prep, 5, 480, 480)
-        if isinstance(raw_max_prep, (int, float)) and raw_max_prep > 0
-        else None
-    )
-    enforce_caps = bool(thresh.get("enforceNutritionCaps", False))
+    on_hand_lines: list[str] = [
+        f"- [id:{i['id']}] {i['name']} ({i['quantityAmount']} {i['quantityUnit']}, "
+        f"condition: {i['latestFreshnessLabel']}, suitability: suitable_for_use)"
+        for i in suitable_items
+    ]
+    for extra in clean_extras:
+        on_hand_lines.append(f"- [extra] {extra} (user on-hand kitchen ingredient)")
 
-    if suitable_items:
-        inventory_text = "\n".join(
-            f"- [id:{i['id']}] {i['name']} ({i['quantityAmount']} {i['quantityUnit']}, "
-            f"condition: {i['latestFreshnessLabel']}, suitability: suitable_for_use)"
-            for i in suitable_items
-        )
+    has_on_hand_pool = len(on_hand_lines) > 0
+    if on_hand_lines:
+        inventory_text = "\n".join(on_hand_lines)
     else:
         inventory_text = (
             "User inventory is currently empty. Suggest balanced, accessible home recipes "
-            "using common staples and mark ingredients as not in inventory."
+            "using common pantry staples and mark ingredients availableInInventory: false."
         )
 
     attention_text = (
         f"Prioritize these independently suitable items that need attention soon: "
         f"{', '.join(i['name'] for i in priority_items)}."
         if priority_items
-        else "Use the user inventory sensibly to minimize waste."
+        else "Use the available on-hand ingredients sensibly to minimize waste."
     )
 
     constraint_parts: list[str] = []
@@ -200,18 +258,30 @@ def recommend_recipes(
 
     dietary_text = "\n".join(constraint_parts) or "No dietary profile restrictions active."
 
-    mode_text = (
-        "COOK WITH WHAT I HAVE MODE: Rely almost exclusively on the suitable inventory items below plus basic salt/pepper/oil/water."
-        if cook_with_what_i_have
-        else "You may include 1-3 complementary pantry ingredients if needed, clearly marking them availableInInventory: false."
+    if cook_with_what_i_have and has_on_hand_pool:
+        mode_text = "COOK WITH WHAT I HAVE MODE: Rely primarily on the on-hand ingredients below plus basic salt/pepper/oil/water."
+    elif cook_with_what_i_have and not has_on_hand_pool:
+        mode_text = "Suggest quick, healthy home-cooked meals using common everyday kitchen staples."
+    else:
+        mode_text = "You may include 1-3 complementary pantry ingredients if needed, clearly marking them availableInInventory: false."
+
+    meal_focus_line = (
+        f"- Meal Style Focus: {clean_meal_type.title()} dishes\n"
+        if clean_meal_type != "any"
+        else ""
+    )
+    match_target_line = (
+        f"- Target Match Quality: Design dishes targeting at least {min_match_score}% Health & Taste suitability.\n"
+        if min_match_score > 0
+        else ""
     )
 
     prompt = f"""Generate {candidate_count} distinct, practical home recipes tailored to:
 - Health Priority: {health_priority}/100
 - Taste Priority: {taste_priority}/100
-{mode_text}
+{meal_focus_line}{match_target_line}{mode_text}
 
-Suitable Inventory Items:
+On-Hand Ingredients:
 {inventory_text}
 
 {attention_text}
@@ -342,18 +412,22 @@ RULES:
             ing_name = str(ing.get("name") or "Ingredient")
             inv_id = ing.get("inventoryItemId")
             matched_id = inv_id if isinstance(inv_id, str) and inv_id in suitable_id_set else None
+            matched_extra = False
             if not matched_id and ing_name:
-                low_name = ing_name.lower()
                 for inv in suitable_items:
-                    inv_low = inv["name"].lower()
-                    if inv_low in low_name or low_name in inv_low:
+                    if _ingredient_matches_name(ing_name, inv["name"]):
                         matched_id = inv["id"]
+                        break
+            if not matched_id and ing_name and clean_extras:
+                for extra in clean_extras:
+                    if _ingredient_matches_name(ing_name, extra):
+                        matched_extra = True
                         break
             norm_ings.append(
                 {
                     "name": ing_name,
                     "quantity": str(ing.get("quantity") or "to taste"),
-                    "availableInInventory": bool(matched_id),
+                    "availableInInventory": bool(matched_id or matched_extra),
                     "inventoryItemId": matched_id,
                 }
             )
@@ -385,6 +459,9 @@ RULES:
                 ),
             }
         )
+        # Keep integer macro values aligned with Firestore schema
+        for macro_key in ("calories", "proteinGrams", "carbsGrams", "sugarGrams", "fatGrams", "saturatedFatGrams", "fiberGrams", "sodiumMg"):
+            nutrition[macro_key] = int(round(float(nutrition.get(macro_key) or 0)))
 
         title = str(item.get("title") or "Home Kitchen Recipe")[:140]
         compat = evaluate_recipe_compatibility(
@@ -406,12 +483,12 @@ RULES:
 
         warnings = compat["warnings"]
         available_ingredients = [
-            f"{i['quantity']} {i['name']}".strip()
+            _format_ingredient_line(i["quantity"], i["name"])
             for i in norm_ings
             if i["availableInInventory"]
         ][:20]
         missing_ingredients = [
-            f"{i['quantity']} {i['name']}".strip()
+            _format_ingredient_line(i["quantity"], i["name"])
             for i in norm_ings
             if not i["availableInInventory"]
         ][:20]
@@ -431,6 +508,7 @@ RULES:
             prep_minutes=prep_minutes,
             profile=profile if isinstance(profile, dict) else {},
             thresholds=thresh,
+            has_on_hand_pool=has_on_hand_pool,
         )
         overall_match = int(
             round((calibrated_health * health_priority + calibrated_taste * taste_priority) / weight_total)
@@ -445,7 +523,7 @@ RULES:
         compat_status = "blocked" if has_block else "caution" if has_warn else "compatible"
 
         explanation_parts = [
-            str(item.get("wasteAwareNote") or "Built around your suitable inventory"),
+            str(item.get("wasteAwareNote") or "Built around your on-hand ingredients"),
             *nutrition["highlights"],
             nutrition["uncertaintyNote"],
         ]
