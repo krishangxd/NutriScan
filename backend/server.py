@@ -63,6 +63,7 @@ from backend.services.food_intelligence import (  # noqa: E402
     check_food_for_condition,
     classify_food,
 )
+from backend.services.fssai_standards import parse_optional_user_age  # noqa: E402
 from backend.services.recipe_intelligence import (  # noqa: E402
     recommend_recipes,
     suggest_substitutions,
@@ -593,6 +594,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         image_base64 = body.get("imageBase64")
         mime_type = body.get("mimeType")
         hint = require_optional_str(body, "hint", 240)
+        user_age = parse_optional_user_age(body.get("userAge"))
 
         has_image = (
             isinstance(image_base64, str)
@@ -607,10 +609,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             )
 
         cache_key = _hash_key(
-            "identify_v4",
+            "identify_v5",
             mime_type if has_image else "text",
             image_base64 if has_image else "",
             hint.lower() if has_hint else "",
+            user_age if user_age is not None else "",
         )
         cached = _RESPONSE_CACHE.get(cache_key)
         if cached is not None:
@@ -625,6 +628,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 image_base64=image_base64 if has_image else None,
                 mime_type=mime_type if has_image else None,
                 hint=hint if has_hint else None,
+                user_age=user_age,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=300.0)
             return res
@@ -641,6 +645,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         )
         raw_thresholds = body.get("thresholds")
         thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
+        user_age = parse_optional_user_age(body.get("userAge"))
 
         raw_barcode = body.get("barcode")
         image_base64 = body.get("imageBase64")
@@ -649,10 +654,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         if raw_barcode is not None and str(raw_barcode).strip():
             barcode = clean_barcode(raw_barcode)
             cache_key = _hash_key(
-                "barcode_v2",
+                "barcode_v3",
                 barcode,
                 json.dumps(conditions or [], sort_keys=True),
                 json.dumps(thresholds or {}, sort_keys=True),
+                user_age if user_age is not None else "",
             )
             cached = _RESPONSE_CACHE.get(cache_key)
             if cached is not None:
@@ -667,6 +673,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                     barcode=barcode,
                     medical_conditions=conditions,
                     thresholds=thresholds,
+                    user_age=user_age,
                 )
                 _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
                 return res
@@ -681,11 +688,12 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             and mime_type in ALLOWED_MIME_TYPES
         ):
             cache_key = _hash_key(
-                "barcode-img-v2",
+                "barcode-img-v3",
                 mime_type,
                 image_base64,
                 json.dumps(conditions or [], sort_keys=True),
                 json.dumps(thresholds or {}, sort_keys=True),
+                user_age if user_age is not None else "",
             )
             cached = _RESPONSE_CACHE.get(cache_key)
             if cached is not None:
@@ -701,6 +709,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                     mime_type=mime_type,
                     medical_conditions=conditions,
                     thresholds=thresholds,
+                    user_age=user_age,
                 )
                 _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=900.0)
                 return res
@@ -784,9 +793,10 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             if isinstance(raw_est_ing, list)
             else None
         )
+        user_age = parse_optional_user_age(body.get("userAge"))
 
         cache_key = _hash_key(
-            "analyze_v3",
+            "analyze_v4",
             food_name.lower(),
             category.lower(),
             int(round(conf_num)),
@@ -796,6 +806,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             json.dumps(detected_items or [], sort_keys=True),
             json.dumps(precomputed_100g or {}, sort_keys=True),
             json.dumps(visual_inspection, sort_keys=True) if visual_inspection else (image_base64 or ""),
+            user_age if user_age is not None else "",
         )
         cached = _RESPONSE_CACHE.get(cache_key)
         if cached is not None:
@@ -819,6 +830,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 detected_items=detected_items,
                 precomputed_nutrients_100g=precomputed_100g,
                 precomputed_ingredients=precomputed_ingredients,
+                user_age=user_age,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=600.0)
             return res
@@ -831,6 +843,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         category = require_optional_str(body, "category", 40) or "other"
         condition = require_optional_str(body, "condition", 80)
         raw_nutrients = body.get("keyNutrients")
+        user_age = parse_optional_user_age(body.get("userAge"))
 
         if not food_name or len(condition) < 2:
             raise ValueError("Please enter a valid medical condition to check.")
@@ -841,7 +854,13 @@ class NutriScanHandler(BaseHTTPRequestHandler):
             else None
         )
 
-        cache_key = _hash_key("medcheck", food_name.lower(), category.lower(), condition.lower())
+        cache_key = _hash_key(
+            "medcheck_v2",
+            food_name.lower(),
+            category.lower(),
+            condition.lower(),
+            user_age if user_age is not None else "",
+        )
         cached = _RESPONSE_CACHE.get(cache_key)
         if cached is not None:
             self._send_json(HTTPStatus.OK, {"guidance": cached})
@@ -856,6 +875,7 @@ class NutriScanHandler(BaseHTTPRequestHandler):
                 category=category,
                 condition=condition,
                 key_nutrients=key_nutrients,
+                user_age=user_age,
             )
             _RESPONSE_CACHE.set(cache_key, res, ttl_seconds=1800.0)
             return res
@@ -884,6 +904,11 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         profile = body.get("nutritionProfile")
         if not isinstance(profile, dict):
             profile = {"enabled": False}
+        else:
+            parsed_profile_age = parse_optional_user_age(profile.get("age"))
+            if parsed_profile_age is not None:
+                profile = {**profile, "age": parsed_profile_age}
+
         raw_thresholds = body.get("thresholds")
         thresholds = raw_thresholds if isinstance(raw_thresholds, dict) else None
         raw_extra = body.get("extraIngredients")
@@ -923,6 +948,10 @@ class NutriScanHandler(BaseHTTPRequestHandler):
         profile = body.get("nutritionProfile")
         if not isinstance(profile, dict):
             profile = {"enabled": False}
+        else:
+            parsed_profile_age = parse_optional_user_age(profile.get("age"))
+            if parsed_profile_age is not None:
+                profile = {**profile, "age": parsed_profile_age}
 
         result = suggest_substitutions(
             recipe_title=recipe_title,

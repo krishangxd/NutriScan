@@ -247,7 +247,7 @@ service cloud.firestore {
           'proteinTargetGrams', 'fiberTargetGrams', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
+          'ownerId', 'enabled', 'age', 'allergies', 'intolerances', 'dietaryPreferences',
           'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
           'proteinTargetGrams', 'fiberTargetGrams',
           'maxCaloriesPerServing', 'maxSugarGrams', 'maxCarbsGrams',
@@ -259,6 +259,7 @@ service cloud.firestore {
         && data.ownerId == userId
         && isValidId(data.ownerId)
         && data.enabled is bool
+        && (!('age' in data) || (data.age is int && data.age >= 10 && data.age <= 120))
         && isStringListBounded(data.allergies, 25)
         && isStringListBounded(data.intolerances, 25)
         && isStringListBounded(data.dietaryPreferences, 15)
@@ -442,7 +443,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'enabled', 'allergies', 'intolerances', 'dietaryPreferences',
+            'enabled', 'age', 'allergies', 'intolerances', 'dietaryPreferences',
             'medicalConditions', 'customRestrictions', 'healthcareGuidanceNote',
             'proteinTargetGrams', 'fiberTargetGrams',
             'maxCaloriesPerServing', 'maxSugarGrams', 'maxCarbsGrams',

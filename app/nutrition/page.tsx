@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  Calendar,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -24,8 +25,12 @@ import { ConfirmModal } from '@/components/ConfirmModal';
 import { useNutriScan } from '@/components/NutriScanProvider';
 import {
   DEFAULT_NUTRITION_THRESHOLDS,
+  MAX_USER_AGE,
+  MIN_USER_AGE,
   THRESHOLD_BOUNDS,
+  getAgeNutritionBracket,
   normalizeThresholds,
+  validateAgeInput,
   validateThresholdsInput,
 } from '@/src/lib/nutrition-thresholds';
 import {
@@ -82,6 +87,7 @@ export default function PersonalNutritionPage() {
   const [showPasscode, setShowPasscode] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const hasPasscode = hasPrivacyPasscode();
 
@@ -193,6 +199,8 @@ export default function PersonalNutritionPage() {
       initialProfile={nutritionProfile}
       nutritionDocExists={nutritionDocExists}
       hasPasscode={hasPasscode}
+      savedNotice={savedNotice}
+      onSavedNoticeChange={setSavedNotice}
       onLockNow={() => {
         lockNutritionSession();
         setUnlocked(false);
@@ -207,6 +215,8 @@ function PersonalNutritionForm({
   initialProfile,
   nutritionDocExists,
   hasPasscode,
+  savedNotice,
+  onSavedNoticeChange,
   onLockNow,
   saveNutritionProfile,
   removeNutritionProfile,
@@ -214,6 +224,8 @@ function PersonalNutritionForm({
   initialProfile: NutriNutritionProfile | null;
   nutritionDocExists: boolean;
   hasPasscode: boolean;
+  savedNotice: string | null;
+  onSavedNoticeChange: (msg: string | null) => void;
   onLockNow: () => void;
   saveNutritionProfile: (
     input: Omit<NutriNutritionProfile, 'ownerId' | 'createdAt' | 'updatedAt'>
@@ -221,6 +233,9 @@ function PersonalNutritionForm({
   removeNutritionProfile: () => Promise<void>;
 }) {
   const [enabled, setEnabled] = useState(initialProfile?.enabled ?? true);
+  const [ageInput, setAgeInput] = useState(
+    initialProfile?.age !== undefined ? String(initialProfile.age) : ''
+  );
   const [allergies, setAllergies] = useState<string[]>(
     initialProfile?.allergies ?? []
   );
@@ -276,8 +291,13 @@ function PersonalNutritionForm({
   const [saving, setSaving] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const ageValidation = validateAgeInput(ageInput);
+  const ageBracket =
+    ageValidation.age !== undefined
+      ? getAgeNutritionBracket(ageValidation.age)
+      : null;
 
   const toggleInList = (
     list: string[],
@@ -312,7 +332,12 @@ function PersonalNutritionForm({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    setSavedNotice(null);
+    onSavedNoticeChange(null);
+
+    if (ageValidation.error) {
+      setFormError(ageValidation.error);
+      return;
+    }
 
     if (
       proteinTargetGrams < 10 ||
@@ -345,6 +370,7 @@ function PersonalNutritionForm({
     try {
       await saveNutritionProfile({
         enabled,
+        ...(ageValidation.age !== undefined ? { age: ageValidation.age } : {}),
         allergies,
         intolerances,
         dietaryPreferences,
@@ -355,8 +381,8 @@ function PersonalNutritionForm({
         fiberTargetGrams,
         ...thresholdPayload,
       });
-      setSavedNotice(
-        'Saved. Food scans, thresholds, and Smart Kitchen recipes will now follow your preferences and medical conditions.'
+      onSavedNoticeChange(
+        'Saved. Food scans, thresholds, and Smart Kitchen recipes will now follow your age factor, preferences, and medical conditions.'
       );
     } catch (err) {
       setFormError(
@@ -375,7 +401,7 @@ function PersonalNutritionForm({
     try {
       await removeNutritionProfile();
       setConfirmDeleteOpen(false);
-      setSavedNotice('Personal nutrition and medical data removed.');
+      onSavedNoticeChange('Personal nutrition and medical data removed.');
     } catch (err) {
       setFormError(
         err instanceof Error
@@ -397,7 +423,11 @@ function PersonalNutritionForm({
 
   return (
     <AppShell>
-      <form onSubmit={handleSave} className="max-w-4xl mx-auto space-y-6">
+      <form
+        onSubmit={handleSave}
+        noValidate
+        className="max-w-4xl mx-auto space-y-6"
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -479,6 +509,93 @@ function PersonalNutritionForm({
           >
             <span className="w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary" />
           </button>
+        </section>
+
+        {/* Age Factor (Life-Stage Suitability) */}
+        <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/50 dark:border-dark-outline-variant/50 p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Calendar className="w-5 h-5 text-light-primary dark:text-dark-primary shrink-0 mt-0.5" />
+              <div>
+                <h2 className="font-headline font-semibold text-base">
+                  Age Factor (Life-Stage Suitability)
+                </h2>
+                <p className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                  Optional. Food suitability verdicts and Smart Kitchen recipes
+                  adapt to your life stage. Minimum age is {MIN_USER_AGE} years
+                  as stated in our{' '}
+                  <Link
+                    href="/legal/privacy"
+                    className="font-semibold text-light-primary dark:text-dark-primary hover:underline"
+                  >
+                    Privacy Policy
+                  </Link>
+                  .
+                </p>
+              </div>
+            </div>
+            {ageBracket ? (
+              <span className="px-2.5 py-1 rounded-lg bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container text-xs font-semibold shrink-0">
+                {ageBracket.label}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="space-y-1 flex-1 max-w-xs">
+              <label
+                htmlFor="user-age"
+                className="text-xs font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                Your Age (years, min {MIN_USER_AGE})
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="user-age"
+                  type="number"
+                  min={MIN_USER_AGE}
+                  max={MAX_USER_AGE}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder={`e.g. 28 (${MIN_USER_AGE}–${MAX_USER_AGE})`}
+                  value={ageInput}
+                  onChange={(e) => {
+                    setAgeInput(e.target.value);
+                    setFormError(null);
+                  }}
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-sm font-mono"
+                />
+                {ageInput ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgeInput('');
+                      setFormError(null);
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-xs font-semibold hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition cursor-pointer shrink-0"
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {ageValidation.error ? (
+            <p
+              role="alert"
+              className="text-xs text-light-error dark:text-dark-error font-medium"
+            >
+              {ageValidation.error}
+            </p>
+          ) : ageBracket ? (
+            <p className="p-3 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+              <strong className="text-light-on-surface dark:text-dark-on-surface">
+                {ageBracket.label}:
+              </strong>{' '}
+              {ageBracket.summary}
+            </p>
+          ) : null}
         </section>
 
         {/* Medical Conditions Section (Full Width Highlight) */}

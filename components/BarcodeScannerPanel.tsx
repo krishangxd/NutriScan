@@ -386,6 +386,9 @@ export function BarcodeScannerPanel() {
             barcode: cleaned,
             medicalConditions: nutritionProfile?.medicalConditions ?? [],
             thresholds: normalizeThresholds(nutritionProfile),
+            ...(nutritionProfile?.age !== undefined
+              ? { userAge: nutritionProfile.age }
+              : {}),
           },
           30000
         );
@@ -421,6 +424,9 @@ export function BarcodeScannerPanel() {
             mimeType,
             medicalConditions: nutritionProfile?.medicalConditions ?? [],
             thresholds: normalizeThresholds(nutritionProfile),
+            ...(nutritionProfile?.age !== undefined
+              ? { userAge: nutritionProfile.age }
+              : {}),
           },
           35000
         );
@@ -1021,6 +1027,11 @@ export function BarcodeScannerPanel() {
                   <span className="px-2 py-0.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-medium">
                     {formatCategoryLabel(product.category)}
                   </span>
+                  {nutritionProfile?.age !== undefined ? (
+                    <span className="px-2 py-0.5 rounded-md bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-semibold">
+                      Evaluated for Age {nutritionProfile.age}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div>

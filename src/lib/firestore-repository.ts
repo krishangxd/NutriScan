@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -38,6 +39,7 @@ import {
   DEFAULT_NUTRITION_THRESHOLDS,
   THRESHOLD_BOUNDS,
   normalizeThresholds,
+  validateAgeInput,
 } from './nutrition-thresholds';
 
 function clampString(value: unknown, maxLen: number, fallback = ''): string {
@@ -342,9 +344,13 @@ function mapNutritionProfile(
         : undefined,
   });
 
+  const parsedAge =
+    typeof data.age === 'number' ? validateAgeInput(data.age).age : undefined;
+
   return {
     ownerId: String(data.ownerId || uid),
     enabled: Boolean(data.enabled),
+    ...(parsedAge !== undefined ? { age: parsedAge } : {}),
     allergies: Array.isArray(data.allergies) ? data.allergies.map(String) : [],
     intolerances: Array.isArray(data.intolerances)
       ? data.intolerances.map(String)
@@ -1334,6 +1340,15 @@ export async function saveNutritionProfileDoc(
   const ref = doc(db, 'users', uid, 'nutrition', 'profile');
   const nowIso = new Date().toISOString();
 
+  if (input.age !== undefined) {
+    const ageCheck = validateAgeInput(input.age);
+    if (ageCheck.error) {
+      throw new Error(ageCheck.error);
+    }
+  }
+  const cleanAge =
+    input.age !== undefined ? validateAgeInput(input.age).age : undefined;
+
   const clean = {
     enabled: Boolean(input.enabled),
     allergies: clampStringList(input.allergies, 25, 60),
@@ -1395,18 +1410,21 @@ export async function saveNutritionProfileDoc(
       await setDoc(ref, {
         ownerId: uid,
         ...clean,
+        ...(cleanAge !== undefined ? { age: cleanAge } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(ref, {
         ...clean,
+        age: cleanAge !== undefined ? cleanAge : deleteField(),
         updatedAt: serverTimestamp(),
       });
     }
     return {
       ownerId: uid,
       ...clean,
+      ...(cleanAge !== undefined ? { age: cleanAge } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };

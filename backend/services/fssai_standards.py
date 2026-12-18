@@ -8,6 +8,53 @@ from __future__ import annotations
 import re
 from typing import Any
 
+MIN_USER_AGE = 10
+MAX_USER_AGE = 120
+
+
+def parse_optional_user_age(raw: Any) -> int | None:
+    """
+    Validates optional user age in whole years (minimum 10 per NutriScan Privacy Policy, max 120).
+    Returns None when omitted/empty; raises ValueError when invalid.
+    """
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("Age must be a whole number of years.")
+    if isinstance(raw, int):
+        age = raw
+    elif isinstance(raw, float):
+        if raw != raw or not raw.is_integer():
+            raise ValueError("Age must be a whole number of years.")
+        age = int(raw)
+    elif isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        if not re.fullmatch(r"-?\d+", stripped):
+            raise ValueError("Age must be a whole number of years.")
+        age = int(stripped)
+    else:
+        raise ValueError("Age must be a whole number of years.")
+
+    if age < MIN_USER_AGE:
+        raise ValueError(
+            f"Users must be at least {MIN_USER_AGE} years old per our Privacy Policy."
+        )
+    if age > MAX_USER_AGE:
+        raise ValueError(
+            f"Please enter a valid age between {MIN_USER_AGE} and {MAX_USER_AGE}."
+        )
+    return age
+
+
+def age_bracket_short_label(age: int) -> str:
+    if age < 18:
+        return "Youth 10–17"
+    if age >= 65:
+        return "Senior 65+"
+    return "Adult 18–64"
+
 # Solid-food benchmarks per 100g aligned with FSSAI HFSS, Labelling & Display, and ICMR-NIN guidelines
 _SOLID_STANDARDS: list[dict[str, Any]] = [
     {
@@ -508,12 +555,14 @@ def evaluate_health_and_fssai(
     raw_ingredients: Any = None,
     ingredients_text: str = "",
     detected_items: list[dict[str, Any]] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
     """
     Produces the complete deterministic nutrition verdict ('Healthy' / 'Moderately Healthy' / 'Unhealthy'),
     nutrition factor drivers, FSSAI per-100g/100ml nutrient deviations ('more'/'less'/'within'),
-    and average ingredient breakdown per 100g.
+    age-aware life-stage suitability adjustment, and average ingredient breakdown per 100g.
     """
+    parsed_age = parse_optional_user_age(user_age)
     cat = str(category or "other").strip().lower()
     is_beverage = cat == "beverage"
     is_whole_produce = cat == "produce"
@@ -742,6 +791,128 @@ def evaluate_health_and_fssai(
             }
         )
 
+    # 7. Age-based life-stage suitability factor (Minimum age 10 per Privacy Policy)
+    age_bracket = age_bracket_short_label(parsed_age) if parsed_age is not None else None
+    if parsed_age is not None and age_bracket is not None:
+        factor_name = f"Age Factor (Age {parsed_age} · {age_bracket})"
+        if parsed_age < 18:
+            youth_penalty = 0.0
+            youth_reasons: list[str] = []
+            if sugar > severe_sugar and not is_whole_produce:
+                youth_penalty += 6.0
+                youth_reasons.append(f"excess sugar ({round(sugar, 1)}g {basis})")
+            elif sugar > sugar_limit and not (is_whole_produce and sugar <= 16.0):
+                youth_penalty += 3.0
+                youth_reasons.append(f"elevated sugar ({round(sugar, 1)}g {basis})")
+            if sodium > na_limit:
+                youth_penalty += 4.0
+                youth_reasons.append(f"high sodium ({int(round(sodium))}mg {basis})")
+            if nova_group == 4:
+                youth_penalty += 6.0
+                youth_reasons.append("ultra-processed formulation")
+
+            if youth_penalty > 0:
+                score -= youth_penalty
+                negative_factors.append(
+                    {
+                        "polarity": "-",
+                        "factor": factor_name,
+                        "detail": f"At age {parsed_age} ({age_bracket}), growth-stage nutrition benefits from limiting {', '.join(youth_reasons)}.",
+                    }
+                )
+            elif (protein >= (2.0 if is_beverage else 10.0) or is_whole_produce or fiber >= fiber_base) and sugar <= sugar_limit and sodium <= na_limit:
+                score += 4.0
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Supports growth-stage needs at age {parsed_age} with wholesome protein/fiber and controlled sugar & sodium.",
+                    }
+                )
+            else:
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Evaluated for age {parsed_age} ({age_bracket}) growth-stage nutrition standards.",
+                    }
+                )
+        elif parsed_age >= 65:
+            senior_penalty = 0.0
+            senior_reasons: list[str] = []
+            if sodium > na_limit * 1.5:
+                senior_penalty += 8.0
+                senior_reasons.append(f"excess sodium ({int(round(sodium))}mg {basis})")
+            elif sodium > na_limit:
+                senior_penalty += 4.0
+                senior_reasons.append(f"elevated sodium ({int(round(sodium))}mg {basis})")
+            if sat_fat > sat_limit * 1.8:
+                senior_penalty += 6.0
+                senior_reasons.append(f"very high saturated fat ({round(sat_fat, 1)}g {basis})")
+            elif sat_fat > sat_limit:
+                senior_penalty += 4.0
+                senior_reasons.append(f"elevated saturated fat ({round(sat_fat, 1)}g {basis})")
+            if nova_group == 4:
+                senior_penalty += 4.0
+                senior_reasons.append("ultra-processed ingredients")
+            if not is_beverage and carbs >= 20.0 and fiber < 2.0:
+                senior_penalty += 3.0
+                senior_reasons.append(f"low fiber ({round(fiber, 1)}g {basis})")
+
+            if senior_penalty > 0:
+                score -= senior_penalty
+                negative_factors.append(
+                    {
+                        "polarity": "-",
+                        "factor": factor_name,
+                        "detail": f"At age {parsed_age} ({age_bracket}), cardiovascular, kidney & bone wellness favor limiting {', '.join(senior_reasons)}.",
+                    }
+                )
+            elif (protein >= (1.5 if is_beverage else 5.0) or is_whole_produce) and sodium <= na_limit and sat_fat <= sat_limit:
+                score += 5.0 if (protein >= (1.5 if is_beverage else 5.0) and (fiber >= fiber_base or is_whole_produce)) else 2.0
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Well-suited for age {parsed_age} ({age_bracket}): keeps sodium and saturated fat controlled while supporting muscle & digestive health.",
+                    }
+                )
+            else:
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Evaluated for age {parsed_age} ({age_bracket}) nutrient sensitivity and portion balance.",
+                    }
+                )
+        else:
+            if comparison["concernExcessCount"] >= 2 or severe_red_flags > 0:
+                score -= 2.0
+                negative_factors.append(
+                    {
+                        "polarity": "-",
+                        "factor": factor_name,
+                        "detail": f"For adult maintenance at age {parsed_age} ({age_bracket}), multiple FSSAI excesses suggest enjoying only in modest portions.",
+                    }
+                )
+            elif protein >= (1.5 if is_beverage else 5.0) and sugar <= sugar_limit and sodium <= na_limit:
+                score += 2.0
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Matches {age_bracket} daily balance at age {parsed_age} with steady protein and controlled sugar & sodium.",
+                    }
+                )
+            else:
+                positive_factors.append(
+                    {
+                        "polarity": "+",
+                        "factor": factor_name,
+                        "detail": f"Evaluated against {age_bracket} FSSAI daily balance guidelines for age {parsed_age}.",
+                    }
+                )
+
     clamped_score = min(100, max(5, int(round(score))))
     major_excess_count = comparison["concernExcessCount"]
 
@@ -766,13 +937,16 @@ def evaluate_health_and_fssai(
         issue_str = ", ".join(neg_names) if neg_names else "multiple FSSAI nutrient excesses"
         summary = f"Unhealthy profile (Score {clamped_score}/100): heavily impacted by {issue_str} exceeding FSSAI {basis} benchmarks."
 
+    if parsed_age is not None and age_bracket is not None:
+        summary = f"For age {parsed_age} ({age_bracket}): {summary}"
+
     return {
         "healthEvaluation": {
             "verdict": verdict,
             "score": clamped_score,
-            "summary": summary[:360],
-            "positiveFactors": positive_factors[:6],
-            "negativeFactors": negative_factors[:6],
+            "summary": summary[:380],
+            "positiveFactors": positive_factors[:7],
+            "negativeFactors": negative_factors[:7],
         },
         "fssaiComparison": comparison,
         "fssaiIngredients": fssai_ingredients,

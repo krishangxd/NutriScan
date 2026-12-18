@@ -281,6 +281,7 @@ export interface NutriCookingSession {
 export interface NutriNutritionProfile {
   ownerId: string;
   enabled: boolean;
+  age?: number;
   allergies: string[];
   intolerances: string[];
   dietaryPreferences: string[];

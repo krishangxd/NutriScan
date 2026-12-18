@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from backend.services.fssai_standards import parse_optional_user_age
+
 ALLERGEN_SYNONYMS: dict[str, list[str]] = {
     "tree nuts": [
         "almond",
@@ -629,6 +631,53 @@ def evaluate_recipe_compatibility(
                         "category": "restriction",
                         "label": f"{label} threshold exceeded",
                         "detail": detail,
+                    }
+                )
+
+    # 7. Age-Aware Life-Stage Nutrition Checks (Minimum age 10 per Privacy Policy)
+    user_age = parse_optional_user_age(profile.get("age")) if isinstance(profile, dict) else None
+    if user_age is not None:
+        sodium_val = float(sodium_mg) if isinstance(sodium_mg, (int, float)) else 0.0
+        if user_age < 18:
+            caffeine_hit = _match_any_term(
+                raw_haystack,
+                ["espresso", "coffee", "cold brew", "matcha", "energy drink"],
+            )
+            if caffeine_hit:
+                warnings.append(
+                    {
+                        "severity": "warning",
+                        "category": "preference",
+                        "label": f"Youth caffeine note (Age {user_age})",
+                        "detail": f'Contains "{caffeine_hit}"; limit concentrated caffeine during Youth (10–17) years.',
+                    }
+                )
+            if sugar_g > 22.0 or sodium_val > 750.0:
+                warnings.append(
+                    {
+                        "severity": "warning",
+                        "category": "restriction",
+                        "label": f"Youth nutrition balance (Age {user_age})",
+                        "detail": f"Estimated ~{round(sugar_g, 1)}g sugar and ~{int(round(sodium_val))}mg sodium per serving; keep portions moderate for Youth (10–17) nutrition.",
+                    }
+                )
+        elif user_age >= 65:
+            if sodium_val > 550.0:
+                warnings.append(
+                    {
+                        "severity": "warning",
+                        "category": "restriction",
+                        "label": f"Senior sodium watch (Age {user_age})",
+                        "detail": f"Estimated ~{int(round(sodium_val))}mg sodium per serving; seniors (65+) benefit from lower per-meal sodium to support blood pressure and kidney health.",
+                    }
+                )
+            if sat_fat_g > 8.0:
+                warnings.append(
+                    {
+                        "severity": "warning",
+                        "category": "restriction",
+                        "label": f"Senior saturated fat watch (Age {user_age})",
+                        "detail": f"Estimated ~{round(sat_fat_g, 1)}g saturated fat per serving; consider lighter fats for cardiovascular support at age {user_age}.",
                     }
                 )
 

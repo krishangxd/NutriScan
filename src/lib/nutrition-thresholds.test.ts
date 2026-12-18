@@ -2,11 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_NUTRITION_THRESHOLDS,
+  MAX_USER_AGE,
+  MIN_USER_AGE,
   computeMacroCalories,
   computeWeightedRecipeMatch,
   evaluateNutrientThresholds,
+  getAgeNutritionBracket,
   normalizeThresholds,
   passesKitchenThresholds,
+  validateAgeInput,
   validateThresholdsInput,
 } from './nutrition-thresholds';
 
@@ -144,3 +148,42 @@ describe('computeMacroCalories', () => {
     assert.equal(computeMacroCalories(25, 40, 12), 25 * 4 + 40 * 4 + 12 * 9);
   });
 });
+
+describe('validateAgeInput', () => {
+  it('allows optional empty age values', () => {
+    assert.deepEqual(validateAgeInput(undefined), { age: undefined, error: null });
+    assert.deepEqual(validateAgeInput(''), { age: undefined, error: null });
+    assert.deepEqual(validateAgeInput('   '), { age: undefined, error: null });
+  });
+
+  it('enforces Privacy Policy minimum age of 10 and whole numbers up to 120', () => {
+    assert.equal(validateAgeInput(MIN_USER_AGE).error, null);
+    assert.equal(validateAgeInput(MIN_USER_AGE).age, 10);
+    assert.equal(validateAgeInput(MAX_USER_AGE).error, null);
+    assert.equal(validateAgeInput(MAX_USER_AGE).age, 120);
+
+    const underMin = validateAgeInput(9);
+    assert.equal(underMin.age, undefined);
+    assert.match(underMin.error || '', /Minimum age is 10 years/);
+
+    const overMax = validateAgeInput(121);
+    assert.equal(overMax.age, undefined);
+    assert.match(overMax.error || '', /120 years or under/);
+
+    const nonInt = validateAgeInput('14.5');
+    assert.equal(nonInt.age, undefined);
+    assert.match(nonInt.error || '', /whole number/);
+  });
+});
+
+describe('getAgeNutritionBracket', () => {
+  it('maps youth, adult, and senior life stages properly', () => {
+    assert.equal(getAgeNutritionBracket(10).id, 'youth');
+    assert.equal(getAgeNutritionBracket(17).id, 'youth');
+    assert.equal(getAgeNutritionBracket(18).id, 'adult');
+    assert.equal(getAgeNutritionBracket(64).id, 'adult');
+    assert.equal(getAgeNutritionBracket(65).id, 'senior');
+    assert.equal(getAgeNutritionBracket(80).id, 'senior');
+  });
+});
+

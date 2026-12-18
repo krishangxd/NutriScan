@@ -457,6 +457,9 @@ function ScannerWorkflow() {
       classificationConfidence: params.cls?.classificationConfidence ?? 75,
       medicalConditions: selectedConditions,
       thresholds: activeThresholds,
+      ...(nutritionProfile?.age !== undefined
+        ? { userAge: nutritionProfile.age }
+        : {}),
       detectedItems: itemsList.map((it) => ({
         name: it.name.trim(),
         category: it.category,
@@ -744,6 +747,9 @@ function ScannerWorkflow() {
       if (photoHint.trim()) {
         payload.hint = photoHint.trim();
       }
+      if (nutritionProfile?.age !== undefined) {
+        payload.userAge = nutritionProfile.age;
+      }
       const res = await postAiJson<{ classification: FoodClassificationResult }>(
         '/api/scanning/identify',
         payload
@@ -774,7 +780,12 @@ function ScannerWorkflow() {
     try {
       const res = await postAiJson<{ classification: FoodClassificationResult }>(
         '/api/scanning/identify',
-        { hint: clean }
+        {
+          hint: clean,
+          ...(nutritionProfile?.age !== undefined
+            ? { userAge: nutritionProfile.age }
+            : {}),
+        }
       );
       await applyClassificationResult(res.classification, null);
     } catch (err) {
@@ -806,7 +817,7 @@ function ScannerWorkflow() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [photoHint, instantScanMode, stopCamera]
+    [photoHint, instantScanMode, nutritionProfile?.age, stopCamera]
   );
 
   // Support Ctrl+V clipboard paste of food photos on Step 1

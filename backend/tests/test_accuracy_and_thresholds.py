@@ -668,5 +668,96 @@ class TestKitchenIntelligence(unittest.TestCase):
         self.assertGreaterEqual(empty_out["recipes"][0]["tasteMatchScore"], 75)
 
 
+class TestAgeFactorNutritionSuitability(unittest.TestCase):
+    def test_parse_optional_user_age_enforces_privacy_policy_minimum_10(self):
+        from backend.services.fssai_standards import (
+            age_bracket_short_label,
+            parse_optional_user_age,
+        )
+
+        self.assertIsNone(parse_optional_user_age(None))
+        self.assertIsNone(parse_optional_user_age(""))
+        self.assertEqual(parse_optional_user_age(10), 10)
+        self.assertEqual(parse_optional_user_age("14"), 14)
+        self.assertEqual(parse_optional_user_age(72), 72)
+
+        self.assertEqual(age_bracket_short_label(14), "Youth 10–17")
+        self.assertEqual(age_bracket_short_label(30), "Adult 18–64")
+        self.assertEqual(age_bracket_short_label(72), "Senior 65+")
+
+        for bad_age in (9, 0, -5, 121, 14.5, "abc", True):
+            with self.assertRaises(ValueError):
+                parse_optional_user_age(bad_age)
+
+    def test_evaluate_health_and_fssai_adjusts_verdict_and_factors_by_age(self):
+        from backend.services.fssai_standards import evaluate_health_and_fssai
+
+        # Borderline savory snack with high sodium (720mg) & elevated saturated fat (6.2g)
+        savory_nutrients = {
+            "calories": 245,
+            "proteinGrams": 7.0,
+            "carbsGrams": 24.0,
+            "sugarGrams": 3.0,
+            "fatGrams": 13.0,
+            "saturatedFatGrams": 6.2,
+            "fiberGrams": 2.5,
+            "sodiumMg": 720,
+        }
+        adult_res = evaluate_health_and_fssai(
+            savory_nutrients,
+            food_name="Spiced Savory Snack",
+            category="prepared",
+            nova_group=3,
+            user_age=30,
+        )
+        senior_res = evaluate_health_and_fssai(
+            savory_nutrients,
+            food_name="Spiced Savory Snack",
+            category="prepared",
+            nova_group=3,
+            user_age=72,
+        )
+        youth_res = evaluate_health_and_fssai(
+            savory_nutrients,
+            food_name="Spiced Savory Snack",
+            category="prepared",
+            nova_group=3,
+            user_age=14,
+        )
+
+        self.assertIn("For age 72 (Senior 65+):", senior_res["healthEvaluation"]["summary"])
+        self.assertIn("For age 14 (Youth 10–17):", youth_res["healthEvaluation"]["summary"])
+        self.assertLess(
+            senior_res["healthEvaluation"]["score"],
+            adult_res["healthEvaluation"]["score"],
+        )
+        self.assertTrue(
+            any("Age Factor (Age 72 · Senior 65+)" == f["factor"] for f in senior_res["healthEvaluation"]["negativeFactors"])
+        )
+        self.assertTrue(
+            any("Age Factor (Age 14 · Youth 10–17)" == f["factor"] for f in youth_res["healthEvaluation"]["negativeFactors"])
+        )
+
+    def test_dietary_compatibility_adds_senior_sodium_and_youth_caffeine_warnings(self):
+        senior_check = evaluate_recipe_compatibility(
+            title="Soy Glazed Noodle Bowl",
+            ingredients=[{"name": "Udon noodles", "quantity": "150g"}],
+            nutrition={"calories": 410, "carbsGrams": 58, "sugarGrams": 8, "sodiumMg": 680, "saturatedFatGrams": 3},
+            profile={"enabled": False, "age": 70},
+        )
+        labels_senior = [w["label"] for w in senior_check["warnings"]]
+        self.assertIn("Senior sodium watch (Age 70)", labels_senior)
+
+        youth_check = evaluate_recipe_compatibility(
+            title="Iced Espresso Mocha Shake",
+            ingredients=[{"name": "Espresso shot", "quantity": "60ml"}],
+            nutrition={"calories": 280, "carbsGrams": 38, "sugarGrams": 26, "sodiumMg": 120, "saturatedFatGrams": 5},
+            profile={"enabled": True, "age": 14},
+        )
+        labels_youth = [w["label"] for w in youth_check["warnings"]]
+        self.assertIn("Youth caffeine note (Age 14)", labels_youth)
+        self.assertIn("Youth nutrition balance (Age 14)", labels_youth)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,10 @@ from typing import Any
 from backend.gemini_client import NUTRISCAN_AI_MODEL, generate_json_with_retry
 from backend.services.dietary_compatibility import evaluate_recipe_compatibility
 from backend.services.food_intelligence import reconcile_macro_calories
+from backend.services.fssai_standards import (
+    age_bracket_short_label,
+    parse_optional_user_age,
+)
 
 
 def _to_int(val: Any, min_val: int, max_val: int, fallback: int) -> int:
@@ -108,6 +112,21 @@ def calibrate_recipe_scores(
 
     warn_count = sum(1 for w in warnings if w.get("severity") == "warning")
     det_health -= warn_count * 6.0
+
+    user_age = parse_optional_user_age(profile.get("age")) if isinstance(profile, dict) else None
+    if user_age is not None:
+        if user_age >= 65:
+            if sodium > 550:
+                det_health -= min(8.0, ((sodium - 550.0) / 550.0) * 14.0)
+            if sat_fat > 8:
+                det_health -= min(6.0, ((sat_fat - 8.0) / 8.0) * 10.0)
+            if protein >= 20 and fiber >= 6 and sodium <= 550:
+                det_health += 4.0
+        elif user_age < 18:
+            if sugar > 18:
+                det_health -= min(8.0, ((sugar - 18.0) / 18.0) * 12.0)
+            if protein >= 18 and sugar <= 12:
+                det_health += 4.0
 
     health_score = _to_int(0.45 * ai_health_score + 0.55 * det_health, 15, 99, ai_health_score)
 
@@ -211,7 +230,13 @@ def recommend_recipes(
         else "Use the available on-hand ingredients sensibly to minimize waste."
     )
 
+    user_age = parse_optional_user_age(profile.get("age")) if isinstance(profile, dict) else None
+
     constraint_parts: list[str] = []
+    if user_age is not None:
+        constraint_parts.append(
+            f"USER AGE PROFILE: {user_age} years ({age_bracket_short_label(user_age)}). Tailor portion balance, sodium, added sugar, protein, fiber, and calcium/iron-rich ingredients appropriately for this life stage."
+        )
     if profile and profile.get("enabled"):
         if profile.get("medicalConditions"):
             constraint_parts.append(
@@ -523,6 +548,7 @@ RULES:
         compat_status = "blocked" if has_block else "caution" if has_warn else "compatible"
 
         explanation_parts = [
+            f"Age {user_age} tailored" if user_age is not None else "",
             str(item.get("wasteAwareNote") or "Built around your on-hand ingredients"),
             *nutrition["highlights"],
             nutrition["uncertaintyNote"],

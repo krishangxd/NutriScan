@@ -288,3 +288,71 @@ export function computeMacroCalories(
   const f = Math.max(0, Number(fatGrams) || 0);
   return Math.round(p * 4 + c * 4 + f * 9);
 }
+
+export const MIN_USER_AGE = 10;
+export const MAX_USER_AGE = 120;
+
+export interface AgeNutritionBracket {
+  id: 'youth' | 'adult' | 'senior';
+  label: string;
+  summary: string;
+}
+
+export function validateAgeInput(raw: unknown): {
+  age: number | undefined;
+  error: string | null;
+} {
+  if (raw === undefined || raw === null) {
+    return { age: undefined, error: null };
+  }
+  const str = String(raw).trim();
+  if (!str) {
+    return { age: undefined, error: null };
+  }
+  const num = Number(str);
+  if (!Number.isFinite(num) || !Number.isInteger(num)) {
+    return {
+      age: undefined,
+      error: 'Age must be a whole number in years.',
+    };
+  }
+  if (num < MIN_USER_AGE) {
+    return {
+      age: undefined,
+      error: `Minimum age is ${MIN_USER_AGE} years as stated in the NutriScan Privacy Policy.`,
+    };
+  }
+  if (num > MAX_USER_AGE) {
+    return {
+      age: undefined,
+      error: `Age must be ${MAX_USER_AGE} years or under.`,
+    };
+  }
+  return { age: num, error: null };
+}
+
+export function getAgeNutritionBracket(age: number): AgeNutritionBracket {
+  if (age <= 17) {
+    return {
+      id: 'youth',
+      label: 'Youth (10–17)',
+      summary:
+        'Prioritizes protein and whole foods for growth while applying stricter penalties on added sugar, ultra-processed snacks, and high-sodium items.',
+    };
+  }
+  if (age >= 65) {
+    return {
+      id: 'senior',
+      label: 'Senior (65+)',
+      summary:
+        'Emphasizes adequate protein, fiber, and heart-health limits with tighter sodium and saturated fat checks.',
+    };
+  }
+  return {
+    id: 'adult',
+    label: 'Adult (18–64)',
+    summary:
+      'Applies balanced adult FSSAI per-100g benchmarks for sugar, saturated fat, sodium, fiber, and protein.',
+  };
+}
+

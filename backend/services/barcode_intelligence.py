@@ -37,7 +37,11 @@ from backend.services.food_intelligence import (
     normalize_category,
     reconcile_macro_calories,
 )
-from backend.services.fssai_standards import evaluate_health_and_fssai
+from backend.services.fssai_standards import (
+    age_bracket_short_label,
+    evaluate_health_and_fssai,
+    parse_optional_user_age,
+)
 
 BARCODE_RE = re.compile(r"^\d{6,14}$")
 OPEN_FOOD_FACTS_FIELDS = ",".join(
@@ -348,6 +352,7 @@ def _fallback_medical_guidance(
     product_name: str,
     nutrients: dict[str, Any],
     conditions: list[str],
+    user_age: int | None = None,
 ) -> tuple[list[dict[str, str]], str, str]:
     sugar = float(nutrients.get("sugarGrams") or 0)
     sodium = float(nutrients.get("sodiumMg") or 0)
@@ -394,7 +399,12 @@ def _fallback_medical_guidance(
         guidance.append({"condition": cond[:60], "verdict": verdict, "reason": reason[:180]})
 
     storage = "Store in a cool, dry place (or refrigerate after opening as directed on the package) and check the printed best-before date."
-    summary = "Packaged nutrition facts and ingredient disclosures retrieved from packaged product records."
+    age_note = (
+        f" Evaluated for age {user_age} ({age_bracket_short_label(user_age)})."
+        if user_age is not None
+        else ""
+    )
+    summary = f"Packaged nutrition facts and ingredient disclosures retrieved from packaged product records.{age_note}"
     return guidance, storage, summary
 
 
@@ -409,9 +419,10 @@ def _enrich_with_groq(
     nutri_score: str | None,
     nova_group: int | None,
     conditions: list[str],
+    user_age: int | None = None,
 ) -> tuple[list[dict[str, str]], str, str]:
     if not is_ai_key_configured():
-        return _fallback_medical_guidance(product_name, nutrients, conditions)
+        return _fallback_medical_guidance(product_name, nutrients, conditions, user_age=user_age)
 
     schema = {
         "type": "OBJECT",
@@ -434,6 +445,11 @@ def _enrich_with_groq(
         "required": ["healthSummary", "storageRecommendation", "medicalGuidance"],
     }
 
+    age_context = (
+        f"User age: {user_age} years ({age_bracket_short_label(user_age)})\n"
+        if user_age is not None
+        else ""
+    )
     prompt = (
         f"Evaluate this real packaged food product based strictly on its label facts.\n"
         f"Product: {product_name} ({brand or 'Generic brand'}, category: {category})\n"
@@ -444,9 +460,10 @@ def _enrich_with_groq(
         f"Nutri-Score: {nutri_score or 'Not rated'}, NOVA group: {nova_group or 'Not rated'}\n"
         f"Allergens: {', '.join(allergens) if allergens else 'None listed'}\n"
         f"Ingredients: {(ingredients_text or 'Not listed')[:600]}\n"
+        f"{age_context}"
         f"Medical conditions to evaluate: {', '.join(conditions)}\n\n"
         "Rules:\n"
-        "1. Write a concise 1-2 sentence factual healthSummary highlighting key nutritional strengths/watch-outs (sugar, sodium, processing, fiber, protein).\n"
+        "1. Write a concise 1-2 sentence factual healthSummary highlighting key nutritional strengths/watch-outs (sugar, sodium, processing, fiber, protein, and life-stage age considerations if provided).\n"
         "2. Provide a practical 1-sentence storageRecommendation.\n"
         '3. For EACH listed medical condition, set verdict EXACTLY to "Generally compatible", "Eat with caution", or "Generally avoid" with a factual 1-sentence reason grounded in the label values above. Never diagnose.'
     )
@@ -460,7 +477,7 @@ def _enrich_with_groq(
             max_completion_tokens=700,
         )
         if not isinstance(parsed, dict):
-            return _fallback_medical_guidance(product_name, nutrients, conditions)
+            return _fallback_medical_guidance(product_name, nutrients, conditions, user_age=user_age)
 
         raw_guidance = parsed.get("medicalGuidance")
         guidance: list[dict[str, str]] = []
@@ -478,7 +495,7 @@ def _enrich_with_groq(
                         }
                     )
         if not guidance:
-            return _fallback_medical_guidance(product_name, nutrients, conditions)
+            return _fallback_medical_guidance(product_name, nutrients, conditions, user_age=user_age)
 
         storage = str(
             parsed.get("storageRecommendation")
@@ -490,7 +507,7 @@ def _enrich_with_groq(
         )[:360]
         return enforce_medical_verdict_accuracy(guidance, nutrients), storage, summary
     except (GeminiServiceError, Exception):
-        guidance_fb, storage_fb, summary_fb = _fallback_medical_guidance(product_name, nutrients, conditions)
+        guidance_fb, storage_fb, summary_fb = _fallback_medical_guidance(product_name, nutrients, conditions, user_age=user_age)
         return enforce_medical_verdict_accuracy(guidance_fb, nutrients), storage_fb, summary_fb
 
 
@@ -501,6 +518,7 @@ def _normalize_open_food_facts_product(
     medical_conditions: list[str] | None,
     thresholds: dict[str, Any] | None = None,
     source_label: str = "Open Food Facts",
+    user_age: int | None = None,
 ) -> dict[str, Any]:
     product_name = (
         str(
@@ -589,6 +607,7 @@ def _normalize_open_food_facts_product(
         nutri_score=nutri_score,
         nova_group=nova_group,
         conditions=conditions,
+        user_age=user_age,
     )
 
     key_nutrients = [
@@ -619,6 +638,7 @@ def _normalize_open_food_facts_product(
         category=category,
         nova_group=nova_group,
         ingredients_text=ingredients_text,
+        user_age=user_age,
     )
 
     return {
@@ -665,6 +685,7 @@ def _normalize_upcitemdb_product(
     item: dict[str, Any],
     medical_conditions: list[str] | None,
     thresholds: dict[str, Any] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
     title = str(item.get("title") or "").strip()[:140] or f"Packaged Product ({cleaned_code})"
     brand = str(item.get("brand") or "").strip()[:120]
@@ -681,6 +702,7 @@ def _normalize_upcitemdb_product(
             medical_conditions=medical_conditions,
             thresholds=thresholds,
             source_label="UPCitemdb + Open Food Facts",
+            user_age=user_age,
         )
         normalized["barcode"] = cleaned_code
         return normalized
@@ -715,6 +737,7 @@ def _normalize_upcitemdb_product(
         nutri_score=None,
         nova_group=None,
         conditions=conditions,
+        user_age=user_age,
     )
     return {
         "barcode": cleaned_code,
@@ -758,7 +781,9 @@ def lookup_barcode_product(
     barcode: str,
     medical_conditions: list[str] | None = None,
     thresholds: dict[str, Any] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
+    parsed_age = parse_optional_user_age(user_age)
     cleaned_code = clean_barcode(barcode)
     off_product, off_reachable = _fetch_open_food_facts(cleaned_code)
     if off_product is not None:
@@ -768,6 +793,7 @@ def lookup_barcode_product(
             medical_conditions=medical_conditions,
             thresholds=thresholds,
             source_label="Open Food Facts",
+            user_age=parsed_age,
         )
 
     upc_item = _fetch_upcitemdb(cleaned_code)
@@ -777,6 +803,7 @@ def lookup_barcode_product(
             item=upc_item,
             medical_conditions=medical_conditions,
             thresholds=thresholds,
+            user_age=parsed_age,
         )
 
     if not off_reachable:
@@ -795,6 +822,7 @@ def lookup_barcode_from_image(
     mime_type: str,
     medical_conditions: list[str] | None = None,
     thresholds: dict[str, Any] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
     """
     Vision-assisted barcode reader for photos / camera snapshots where glare,
@@ -846,6 +874,8 @@ def lookup_barcode_from_image(
     product_name = str(parsed.get("productName") or "").strip()[:120]
     brand = str(parsed.get("brand") or "").strip()[:80]
 
+    parsed_age = parse_optional_user_age(user_age)
+
     # 1. Try exact extracted barcode digits first
     if BARCODE_RE.match(raw_digits):
         try:
@@ -853,6 +883,7 @@ def lookup_barcode_from_image(
                 barcode=raw_digits,
                 medical_conditions=medical_conditions,
                 thresholds=thresholds,
+                user_age=parsed_age,
             )
         except BarcodeNotFoundError:
             # Fall through to Open Food Facts name search if the regional barcode wasn't indexed
@@ -870,6 +901,7 @@ def lookup_barcode_from_image(
                 medical_conditions=medical_conditions,
                 thresholds=thresholds,
                 source_label="Open Food Facts (Vision Match)",
+                user_age=parsed_age,
             )
 
     if BARCODE_RE.match(raw_digits):

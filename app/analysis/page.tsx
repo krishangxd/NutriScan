@@ -292,6 +292,9 @@ function AnalysisContent() {
           foodCategory: scan.detectedCategory,
           condition: clean,
           keyNutrients: scan.keyNutrients,
+          ...(nutritionProfile?.age !== undefined
+            ? { userAge: nutritionProfile.age }
+            : {}),
         }
       );
       setExtraGuidance((prev) => [
@@ -625,11 +628,16 @@ function AnalysisContent() {
             {/* Medical Condition Suitability Section */}
             <section className="rounded-3xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant/45 dark:border-dark-outline-variant/45 p-5 space-y-4 print-avoid-break">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <HeartPulse className="w-4 h-4 text-light-primary dark:text-dark-primary" />
                   <h2 className="font-headline font-semibold text-base">
                     Medical Condition Suitability
                   </h2>
+                  {nutritionProfile?.age !== undefined ? (
+                    <span className="px-2 py-0.5 rounded-md bg-light-secondary-container/70 dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container text-[11px] font-semibold">
+                      Age {nutritionProfile.age}
+                    </span>
+                  ) : null}
                 </div>
                 <Link
                   href="/nutrition"

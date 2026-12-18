@@ -9,7 +9,11 @@ import re
 from typing import Any
 
 from backend.gemini_client import NUTRISCAN_AI_MODEL, generate_json_with_retry
-from backend.services.fssai_standards import evaluate_health_and_fssai
+from backend.services.fssai_standards import (
+    age_bracket_short_label,
+    evaluate_health_and_fssai,
+    parse_optional_user_age,
+)
 
 VALID_CATEGORIES = {
     "produce",
@@ -364,7 +368,9 @@ def classify_food(
     image_base64: str | None = None,
     mime_type: str | None = None,
     hint: str | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
+    parsed_age = parse_optional_user_age(user_age)
     clean_hint = str(hint or "").strip()[:240]
     has_image = bool(image_base64 and mime_type)
 
@@ -720,6 +726,7 @@ def classify_food(
             category=detected_category,
             raw_ingredients=parsed.get("estimatedIngredients"),
             detected_items=detected_items,
+            user_age=parsed_age,
         )
         if is_food
         else None
@@ -828,7 +835,9 @@ def analyze_food_comprehensive(
     detected_items: list[dict[str, Any]] | None = None,
     precomputed_nutrients_100g: dict[str, Any] | None = None,
     precomputed_ingredients: list[dict[str, Any]] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, Any]:
+    parsed_age = parse_optional_user_age(user_age)
     category = normalize_category(confirmed_category)
     context = user_context or {}
     conditions = (
@@ -879,6 +888,10 @@ def analyze_food_comprehensive(
         f"Storage conditions: {context.get('storageConditions') or 'Not provided'}",
         f"Medical conditions to evaluate: {', '.join(conditions)}",
     ]
+    if parsed_age is not None:
+        context_rows.append(
+            f"User age: {parsed_age} years ({age_bracket_short_label(parsed_age)})"
+        )
     if clean_items:
         item_lines = [
             f"{str(it.get('name')).strip()} ({str(it.get('estimatedPortion') or '1 serving').strip()}, ~{_to_nonneg_int(it.get('calories'), 0)} kcal)"
@@ -998,6 +1011,12 @@ def analyze_food_comprehensive(
         ],
     }
 
+    age_rule_note = (
+        f" Also consider life-stage nutrient sensitivities for age {parsed_age} ({age_bracket_short_label(parsed_age)})."
+        if parsed_age is not None
+        else ""
+    )
+
     prompt = f"""Perform a concise, factual freshness window estimate, accurate USDA/ICMR-NIN nutrient estimate, FSSAI standard ingredient composition breakdown, and informational medical-condition suitability check for this food.
 
 Context:
@@ -1008,7 +1027,7 @@ STRICT SAFETY & ACCURACY RULES:
 2. Freshness & Suitability: Never give a guaranteed expiry date. If mold, rot, sliminess, or severe spoilage is visible, set hasConcerningVisualCues=true, suitabilityStatus="do_not_recommend", freshnessStatusLabel="Avoid use". For perishable items (dairy, protein, prepared) without dates, prefer "inspect_carefully".
 3. Accurate Macros & Calories (Serving + Per 100g): Fill `nutrients` for the natural servingBasis (e.g., "per serving (~220g)") AND ALSO fill `nutrientsPer100g` strictly standardized per 100g (or per 100ml if beverage) for FSSAI comparison. Ensure calories match Atwater energy (~4*protein + 4*netCarbs + 9*fat), sugarGrams <= carbsGrams, and saturatedFatGrams <= fatGrams. Include 4-6 key vitamins/minerals naturally present in "{confirmed_food_name}".
 4. FSSAI Ingredient Breakdown: In `estimatedIngredients`, list up to 8 primary ingredients in descending weight order (per FSSAI QUID labelling standards) with realistic average `avgPercent` and `avgGramsPer100g` summing near 100 (e.g., primary base, sauces/oils, salt/sugar/spices).
-5. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason grounded in glycemic load, sugar, sodium, saturated fat, potassium, purines, gluten, or acidity. Never diagnose."""
+5. Medical Condition Guidance: For EACH condition listed ({', '.join(conditions)}), specify whether someone managing that condition can typically eat "{confirmed_food_name}" using verdict EXACTLY one of: "Generally compatible", "Eat with caution", or "Generally avoid", plus a clear 1-sentence reason grounded in glycemic load, sugar, sodium, saturated fat, potassium, purines, gluten, or acidity.{age_rule_note} Never diagnose."""
 
     if has_precomputed_visual or not image_base64:
         parts: list[dict[str, Any]] = [{"text": prompt}]
@@ -1124,6 +1143,7 @@ STRICT SAFETY & ACCURACY RULES:
         category=category,
         raw_ingredients=raw_ing_input,
         detected_items=clean_items,
+        user_age=parsed_age,
     )
 
     raw_guidance = parsed.get("medicalGuidance") if isinstance(parsed.get("medicalGuidance"), list) else []
@@ -1224,16 +1244,24 @@ def check_food_for_condition(
     category: str,
     condition: str,
     key_nutrients: list[str] | None = None,
+    user_age: int | None = None,
 ) -> dict[str, str]:
+    parsed_age = parse_optional_user_age(user_age)
     nutrient_line = (
         f"Known approximate nutrients: {', '.join(key_nutrients)}."
         if key_nutrients
+        else ""
+    )
+    age_line = (
+        f"User age: {parsed_age} years ({age_bracket_short_label(parsed_age)}). Factor life-stage sodium, sugar, saturated fat, protein, and calcium/fiber needs.\n"
+        if parsed_age is not None
         else ""
     )
     prompt = (
         f'Provide concise informational nutrition guidance on whether a person managing "{condition}" '
         f'can generally eat "{food_name}" ({normalize_category(category)}).\n'
         f"{nutrient_line}\n"
+        f"{age_line}"
         'Choose verdict EXACTLY from: "Generally compatible", "Eat with caution", or "Generally avoid".\n'
         "Provide a clear 1-2 sentence explanation referencing the relevant nutrient or dietary factor. "
         "Never diagnose or give medical prescriptions."

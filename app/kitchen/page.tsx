@@ -28,6 +28,7 @@ import {
   THRESHOLD_BOUNDS,
   computeWeightedRecipeMatch,
   evaluateNutrientThresholds,
+  getAgeNutritionBracket,
   normalizeThresholds,
   passesKitchenThresholds,
 } from '@/src/lib/nutrition-thresholds';
@@ -134,13 +135,16 @@ export default function SmartKitchenPage() {
 
   const excludedCount = activeItems.length - suitableItems.length;
 
+  const hasUserAge = nutritionProfile?.age !== undefined;
+
   const hasActiveConstraints = Boolean(
-    nutritionProfile?.enabled &&
-      (nutritionProfile.allergies.length > 0 ||
-        nutritionProfile.intolerances.length > 0 ||
-        nutritionProfile.dietaryPreferences.length > 0 ||
-        nutritionProfile.medicalConditions.length > 0 ||
-        nutritionProfile.customRestrictions.length > 0)
+    hasUserAge ||
+      (nutritionProfile?.enabled &&
+        (nutritionProfile.allergies.length > 0 ||
+          nutritionProfile.intolerances.length > 0 ||
+          nutritionProfile.dietaryPreferences.length > 0 ||
+          nutritionProfile.medicalConditions.length > 0 ||
+          nutritionProfile.customRestrictions.length > 0))
   );
 
   const favoriteCount = useMemo(
@@ -303,6 +307,9 @@ export default function SmartKitchenPage() {
         nutritionProfile: nutritionProfile
           ? {
               enabled: nutritionProfile.enabled,
+              ...(nutritionProfile.age !== undefined
+                ? { age: nutritionProfile.age }
+                : {}),
               allergies: nutritionProfile.allergies,
               intolerances: nutritionProfile.intolerances,
               dietaryPreferences: nutritionProfile.dietaryPreferences,
@@ -412,15 +419,22 @@ export default function SmartKitchenPage() {
               {hasActiveConstraints && nutritionProfile ? (
                 <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
                   {[
+                    nutritionProfile.age !== undefined
+                      ? `Age: ${nutritionProfile.age} (${getAgeNutritionBracket(nutritionProfile.age).label})`
+                      : '',
+                    nutritionProfile.enabled &&
                     nutritionProfile.medicalConditions.length > 0
                       ? `Conditions: ${nutritionProfile.medicalConditions.join(', ')}`
                       : '',
+                    nutritionProfile.enabled &&
                     nutritionProfile.dietaryPreferences.length > 0
                       ? `Preferences: ${nutritionProfile.dietaryPreferences.join(', ')}`
                       : '',
+                    nutritionProfile.enabled &&
                     nutritionProfile.allergies.length > 0
                       ? `Excluding: ${nutritionProfile.allergies.join(', ')}`
                       : '',
+                    nutritionProfile.enabled &&
                     nutritionProfile.intolerances.length > 0
                       ? `Intolerances: ${nutritionProfile.intolerances.join(', ')}`
                       : '',
